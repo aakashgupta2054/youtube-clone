@@ -1,17 +1,14 @@
 package com.example.player
 
-import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,35 +34,20 @@ data class PlaybackState(
   val errorMessage: String? = null,
 )
 
-private data class PlayRequest(
-  val urlOrUri: String,
-  val title: String,
-  val artist: String,
-  val artworkThumbRes: Int?,
-  val fallbackRawRes: Int?,
-  val loop: Boolean,
-  val startPositionMs: Long,
-)
-
-class VideoPlayerManager(private val context: Context) {
+class VideoPlayerManager(context: Context) {
   private val appContext = context.applicationContext
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-  private val _playerFlow = MutableStateFlow<Player?>(null)
+  val exoPlayer: ExoPlayer = SharedPlayerHolder.getOrCreatePlayer(appContext)
+
+  private val _playerFlow = MutableStateFlow<Player?>(exoPlayer)
   val playerFlow: StateFlow<Player?> = _playerFlow.asStateFlow()
 
   private val _playbackState = MutableStateFlow(PlaybackState())
   val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
-  private var controllerFuture: ListenableFuture<MediaController>? = null
-  private var mediaController: MediaController? = null
-  private var pendingRequest: PlayRequest? = null
-
   private var currentSource: String? = null
   private var currentFallbackUri: String? = null
-  private var currentTitle: String = ""
-  private var currentArtist: String = ""
-  private var currentArtworkThumbRes: Int? = null
   private var currentLoop: Boolean = false
   private var progressJob: Job? = null
   private var bufferTimeoutJob: Job? = null
@@ -83,14 +65,13 @@ class VideoPlayerManager(private val context: Context) {
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
-        val player = mediaController ?: return
         val buffering = playbackState == Player.STATE_BUFFERING
-        val duration = player.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
+        val duration = exoPlayer.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
         _playbackState.update {
           it.copy(
             isBuffering = buffering,
             durationMs = duration,
-            bufferedPercent = player.bufferedPercentage,
+            bufferedPercent = exoPlayer.bufferedPercentage,
           )
         }
         if (playbackState == Player.STATE_READY) {
@@ -112,35 +93,10 @@ class VideoPlayerManager(private val context: Context) {
     }
 
   init {
-    connectToService()
-  }
-
-  private fun connectToService() {
-    val sessionToken = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-    val future = MediaController.Builder(appContext, sessionToken).buildAsync()
-    controllerFuture = future
-    future.addListener(
-      {
-        runCatching { future.get() }.getOrNull()?.let { controller ->
-          mediaController = controller
-          controller.addListener(listener)
-          _playerFlow.value = controller
-          _playbackState.update {
-            it.copy(
-              isPlaying = controller.isPlaying,
-              durationMs = controller.duration.takeIf { d -> d > 0 } ?: it.durationMs,
-              currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
-            )
-          }
-          if (controller.isPlaying) startProgressLoop()
-          pendingRequest?.let { req ->
-            pendingRequest = null
-            executePlayRequest(controller, req)
-          }
-        }
-      },
-      ContextCompat.getMainExecutor(appContext),
-    )
+    exoPlayer.addListener(listener)
+    if (exoPlayer.isPlaying) {
+      startProgressLoop()
+    }
   }
 
   fun playMedia(
@@ -152,43 +108,24 @@ class VideoPlayerManager(private val context: Context) {
     loop: Boolean = false,
     startPositionMs: Long = 0L,
   ) {
-    val request =
-      PlayRequest(
-        urlOrUri = urlOrUri,
-        title = title,
-        artist = artist,
-        artworkThumbRes = artworkThumbRes,
-        fallbackRawRes = fallbackRawRes,
-        loop = loop,
-        startPositionMs = startPositionMs,
-      )
-    val controller = mediaController
-    if (controller == null) {
-      pendingRequest = request
-      return
-    }
-    executePlayRequest(controller, request)
-  }
-
-  private fun executePlayRequest(controller: Player, req: PlayRequest) {
-    currentLoop = req.loop
-    currentTitle = req.title
-    currentArtist = req.artist
-    currentArtworkThumbRes = req.artworkThumbRes
+    currentLoop = loop
+    SharedPlayerHolder.currentTitle = title
+    SharedPlayerHolder.currentArtist = artist
+    SharedPlayerHolder.currentArtworkRes = artworkThumbRes
 
     val fallbackUri =
-      req.fallbackRawRes?.let { resId ->
+      fallbackRawRes?.let { resId ->
         "android.resource://${appContext.packageName}/$resId"
       }
     currentFallbackUri = fallbackUri
 
     val isSameSource =
-      currentSource == req.urlOrUri || (currentSource != null && currentSource == fallbackUri)
-    controller.repeatMode = if (req.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+      currentSource == urlOrUri || (currentSource != null && currentSource == fallbackUri)
+    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
 
     if (!isSameSource) {
       bufferTimeoutJob?.cancel()
-      currentSource = req.urlOrUri
+      currentSource = urlOrUri
       _playbackState.update {
         it.copy(
           hasRenderedFirstFrame = false,
@@ -198,31 +135,39 @@ class VideoPlayerManager(private val context: Context) {
           currentPositionMs = 0L,
         )
       }
-      val mediaItem = buildMediaItem(req.urlOrUri, req.title, req.artist, req.artworkThumbRes)
-      controller.setMediaItem(mediaItem)
-      if (req.startPositionMs > 0L) {
-        controller.seekTo(req.startPositionMs)
+      val mediaItem = buildMediaItem(urlOrUri)
+      exoPlayer.setMediaItem(mediaItem)
+      if (startPositionMs > 0L) {
+        exoPlayer.seekTo(startPositionMs)
       }
-      controller.prepare()
+      exoPlayer.prepare()
 
-      if (fallbackUri != null &&
-        (req.urlOrUri.startsWith("http://") || req.urlOrUri.startsWith("https://"))
-      ) {
+      if (fallbackUri != null && (urlOrUri.startsWith("http://") || urlOrUri.startsWith("https://"))) {
         bufferTimeoutJob =
           scope.launch {
             delay(3200L)
-            if (!_playbackState.value.hasRenderedFirstFrame && currentSource == req.urlOrUri) {
+            if (!_playbackState.value.hasRenderedFirstFrame && currentSource == urlOrUri) {
               switchToFallback()
             }
           }
       }
     }
-    controller.playWhenReady = true
-    controller.play()
+    exoPlayer.playWhenReady = true
+    exoPlayer.play()
+    startForegroundPlaybackService()
+  }
+
+  private fun startForegroundPlaybackService() {
+    runCatching {
+      val intent =
+        Intent(appContext, PlaybackService::class.java).apply {
+          action = PlaybackService.ACTION_START
+        }
+      ContextCompat.startForegroundService(appContext, intent)
+    }
   }
 
   private fun switchToFallback(): Boolean {
-    val controller = mediaController ?: return false
     val fallback = currentFallbackUri ?: return false
     if (currentSource == fallback) return false
     bufferTimeoutJob?.cancel()
@@ -235,83 +180,53 @@ class VideoPlayerManager(private val context: Context) {
         errorMessage = null,
       )
     }
-    controller.repeatMode = if (currentLoop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    controller.setMediaItem(
-      buildMediaItem(fallback, currentTitle, currentArtist, currentArtworkThumbRes)
-    )
-    controller.prepare()
-    controller.playWhenReady = true
-    controller.play()
+    exoPlayer.repeatMode = if (currentLoop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    exoPlayer.setMediaItem(buildMediaItem(fallback))
+    exoPlayer.prepare()
+    exoPlayer.playWhenReady = true
+    exoPlayer.play()
     return true
   }
 
-  private fun buildMediaItem(
-    source: String,
-    title: String,
-    artist: String,
-    artworkThumbRes: Int?,
-  ): MediaItem {
-    val uri =
-      if (
-        source.startsWith("content://") ||
-          source.startsWith("file://") ||
-          source.startsWith("android.resource://")
-      ) {
-        Uri.parse(source)
-      } else {
-        Uri.parse(source)
-      }
-    val metadataBuilder =
-      MediaMetadata.Builder()
-        .setTitle(title)
-        .setArtist(artist)
-    artworkThumbRes?.let { resId ->
-      metadataBuilder.setArtworkUri(Uri.parse("android.resource://${appContext.packageName}/$resId"))
-    }
-    return MediaItem.Builder()
-      .setUri(uri)
-      .setMediaMetadata(metadataBuilder.build())
-      .build()
+  private fun buildMediaItem(source: String): MediaItem {
+    return MediaItem.fromUri(Uri.parse(source))
   }
 
   fun togglePlayPause() {
-    val controller = mediaController ?: return
-    if (controller.isPlaying) {
-      controller.pause()
+    if (exoPlayer.isPlaying) {
+      exoPlayer.pause()
     } else {
-      if (controller.playbackState == Player.STATE_ENDED) {
-        controller.seekTo(0L)
+      if (exoPlayer.playbackState == Player.STATE_ENDED) {
+        exoPlayer.seekTo(0L)
       }
-      controller.play()
+      exoPlayer.play()
+      startForegroundPlaybackService()
     }
   }
 
   fun pause() {
-    mediaController?.pause()
+    exoPlayer.pause()
   }
 
   fun seekTo(positionMs: Long) {
-    val controller = mediaController ?: return
-    val duration = controller.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+    val duration = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
     val clamped = positionMs.coerceIn(0L, duration)
-    controller.seekTo(clamped)
+    exoPlayer.seekTo(clamped)
     _playbackState.update { it.copy(currentPositionMs = clamped) }
   }
 
   fun seekBy(deltaMs: Long) {
-    val controller = mediaController ?: return
-    seekTo(controller.currentPosition + deltaMs)
+    seekTo(exoPlayer.currentPosition + deltaMs)
   }
 
   fun setSpeed(speed: Float) {
-    mediaController?.playbackParameters = PlaybackParameters(speed)
+    exoPlayer.playbackParameters = PlaybackParameters(speed)
     _playbackState.update { it.copy(playbackSpeed = speed) }
   }
 
   fun toggleMute() {
-    val controller = mediaController ?: return
     val nextMuted = !_playbackState.value.isMuted
-    controller.volume = if (nextMuted) 0f else 1f
+    exoPlayer.volume = if (nextMuted) 0f else 1f
     _playbackState.update { it.copy(isMuted = nextMuted) }
   }
 
@@ -320,11 +235,16 @@ class VideoPlayerManager(private val context: Context) {
     stopProgressLoop()
     currentSource = null
     currentFallbackUri = null
-    mediaController?.let {
-      it.stop()
-      it.clearMediaItems()
-    }
+    exoPlayer.stop()
+    exoPlayer.clearMediaItems()
     _playbackState.value = PlaybackState()
+    runCatching {
+      appContext.startService(
+        Intent(appContext, PlaybackService::class.java).apply {
+          action = PlaybackService.ACTION_STOP
+        }
+      )
+    }
   }
 
   private fun startProgressLoop() {
@@ -332,17 +252,14 @@ class VideoPlayerManager(private val context: Context) {
     progressJob =
       scope.launch {
         while (isActive) {
-          val controller = mediaController
-          if (controller != null) {
-            val pos = controller.currentPosition.coerceAtLeast(0L)
-            val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
-            _playbackState.update {
-              it.copy(
-                currentPositionMs = pos,
-                durationMs = dur,
-                bufferedPercent = controller.bufferedPercentage,
-              )
-            }
+          val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+          val dur = exoPlayer.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
+          _playbackState.update {
+            it.copy(
+              currentPositionMs = pos,
+              durationMs = dur,
+              bufferedPercent = exoPlayer.bufferedPercentage,
+            )
           }
           delay(250L)
         }
@@ -357,9 +274,9 @@ class VideoPlayerManager(private val context: Context) {
   fun release() {
     bufferTimeoutJob?.cancel()
     stopProgressLoop()
-    mediaController?.removeListener(listener)
-    mediaController = null
-    controllerFuture?.let { MediaController.releaseFuture(it) }
-    controllerFuture = null
+    exoPlayer.removeListener(listener)
+    if (!exoPlayer.isPlaying) {
+      SharedPlayerHolder.release()
+    }
   }
 }
