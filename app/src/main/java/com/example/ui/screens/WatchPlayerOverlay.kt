@@ -98,6 +98,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.CommentItem
+import com.example.model.PlaybackEngineMode
 import com.example.model.VideoUiState
 import com.example.player.PlaybackState
 import com.example.ui.components.ChannelAvatar
@@ -114,8 +115,8 @@ fun ExpandedWatchPlayerScreen(
   videoState: VideoUiState,
   upNextVideos: List<VideoUiState>,
   comments: List<CommentItem>,
-  player: Player?,
   playbackState: PlaybackState,
+  playerSurface: @Composable (Modifier) -> Unit,
   isFullscreen: Boolean,
   captionsEnabled: Boolean,
   autoplayEnabled: Boolean,
@@ -174,6 +175,8 @@ fun ExpandedWatchPlayerScreen(
           else MaterialTheme.colorScheme.background
         ),
   ) {
+    val isMobileWebMode = playbackState.engineMode == PlaybackEngineMode.YOUTUBE_MOBILE_WEB
+
     // Player Surface Box (16:9 or Fullscreen)
     Box(
       modifier =
@@ -183,27 +186,36 @@ fun ExpandedWatchPlayerScreen(
             else Modifier.fillMaxWidth().statusBarsPadding().aspectRatio(16f / 9f)
           )
           .background(Color.Black)
-          .pointerInput(video.id) {
-            detectTapGestures(
-              onTap = { showControls = !showControls },
-              onDoubleTap = { offset ->
-                if (offset.x < size.width / 2f) {
-                  onSeekBy(-10_000L)
-                  seekFeedbackText = "-10s"
-                } else {
-                  onSeekBy(10_000L)
-                  seekFeedbackText = "+10s"
-                }
-              },
-            )
-          },
+          .then(
+            if (!isMobileWebMode) {
+              Modifier.pointerInput(video.id) {
+                detectTapGestures(
+                  onTap = { showControls = !showControls },
+                  onDoubleTap = { offset ->
+                    if (offset.x < size.width / 2f) {
+                      onSeekBy(-10_000L)
+                      seekFeedbackText = "-10s"
+                    } else {
+                      onSeekBy(10_000L)
+                      seekFeedbackText = "+10s"
+                    }
+                  },
+                )
+              }
+            } else {
+              Modifier
+            }
+          ),
     ) {
       // Thumbnail shown seamlessly until first video frame renders
       if (!playbackState.hasRenderedFirstFrame) {
-        if (video.userMediaUri != null) {
+        val watchThumb = video.thumbnailUrl ?: video.userMediaUri
+        if (watchThumb != null) {
           AsyncImage(
-            model = video.userMediaUri,
+            model = watchThumb,
             contentDescription = video.title,
+            placeholder = painterResource(id = video.fallbackThumbRes),
+            error = painterResource(id = video.fallbackThumbRes),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
           )
@@ -217,24 +229,7 @@ fun ExpandedWatchPlayerScreen(
         }
       }
 
-      AndroidView(
-        factory = { ctx ->
-          val view =
-            LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
-              as PlayerView
-          view.apply {
-            useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            this.player = player
-          }
-        },
-        update = { view ->
-          if (view.player !== player) {
-            view.player = player
-          }
-        },
-        modifier = Modifier.fillMaxSize(),
-      )
+      playerSurface(Modifier.fillMaxSize())
 
       // Closed Captions overlay
       if (captionsEnabled) {
@@ -291,9 +286,57 @@ fun ExpandedWatchPlayerScreen(
         }
       }
 
-      // Custom YouTube Controls Overlay
+      if (isMobileWebMode) {
+        // Minimal floating top bar so touch passes directly to m.youtube.com player
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .align(Alignment.TopCenter)
+              .padding(horizontal = 6.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          IconButton(
+            onClick = { if (isFullscreen) onToggleFullscreen() else onMinimize() },
+            modifier =
+              Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .minimumInteractiveComponentSize()
+                .testTag("player_minimize_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Default.KeyboardArrowDown,
+              contentDescription = stringResource(R.string.cd_minimize_player),
+              tint = Color.White,
+            )
+          }
+          IconButton(
+            onClick = onToggleFullscreen,
+            modifier =
+              Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .size(36.dp)
+                .testTag("player_fullscreen_button"),
+          ) {
+            Icon(
+              imageVector =
+                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+              contentDescription = stringResource(R.string.cd_fullscreen),
+              tint = Color.White,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+      }
+
+      // Custom YouTube Controls Overlay (for ExoPlayer & IFrame Embed modes)
       androidx.compose.animation.AnimatedVisibility(
-        visible = showControls || playbackState.isBuffering || !playbackState.isPlaying,
+        visible =
+          !isMobileWebMode &&
+            (showControls || playbackState.isBuffering || !playbackState.isPlaying),
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier.fillMaxSize(),
@@ -816,6 +859,7 @@ private fun WatchActionPill(
 fun MiniPlayerBar(
   videoState: VideoUiState,
   playbackState: PlaybackState,
+  playerSurface: (@Composable (Modifier) -> Unit)? = null,
   onExpand: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onClose: () -> Unit,
@@ -842,10 +886,13 @@ fun MiniPlayerBar(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Box(modifier = Modifier.width(106.dp).fillMaxHeight()) {
-          if (video.userMediaUri != null) {
+          val miniThumb = video.thumbnailUrl ?: video.userMediaUri
+          if (miniThumb != null) {
             AsyncImage(
-              model = video.userMediaUri,
+              model = miniThumb,
               contentDescription = video.title,
+              placeholder = painterResource(id = video.fallbackThumbRes),
+              error = painterResource(id = video.fallbackThumbRes),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
             )
@@ -857,6 +904,8 @@ fun MiniPlayerBar(
               modifier = Modifier.fillMaxSize(),
             )
           }
+          // Keep persistent WebView/PlayerView mounted inside miniplayer box so audio never stops
+          playerSurface?.invoke(Modifier.fillMaxSize())
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

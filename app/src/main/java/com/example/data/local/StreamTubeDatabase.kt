@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "video_interactions")
@@ -56,6 +58,39 @@ data class UserVideoEntity(
   val createdAt: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "cached_videos")
+data class CachedVideoEntity(
+  @PrimaryKey val id: String,
+  val title: String,
+  val channelId: String,
+  val channelName: String,
+  val channelAvatarUrl: String?,
+  val category: String,
+  val viewsText: String,
+  val publishedAgo: String,
+  val durationText: String,
+  val durationSec: Int,
+  val isLive: Boolean,
+  val isShort: Boolean,
+  val thumbnailUrl: String?,
+  val youtubeVideoId: String?,
+  val description: String,
+  val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "cached_channels")
+data class CachedChannelEntity(
+  @PrimaryKey val id: String,
+  val name: String,
+  val handle: String,
+  val subscriberCountText: String,
+  val avatarColorHex: Long,
+  val avatarInitials: String,
+  val avatarUrl: String?,
+  val isVerified: Boolean,
+  val description: String,
+)
+
 @Dao
 interface StreamTubeDao {
   @Query("SELECT * FROM video_interactions")
@@ -99,7 +134,64 @@ interface StreamTubeDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertUserVideo(entity: UserVideoEntity)
+
+  @Query("SELECT * FROM cached_videos ORDER BY updatedAt DESC LIMIT 120")
+  fun observeCachedVideos(): Flow<List<CachedVideoEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertCachedVideos(entities: List<CachedVideoEntity>)
+
+  @Query("SELECT * FROM cached_channels")
+  fun observeCachedChannels(): Flow<List<CachedChannelEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertCachedChannels(entities: List<CachedChannelEntity>)
 }
+
+val MIGRATION_1_2 =
+  object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `cached_videos` (
+          `id` TEXT NOT NULL,
+          `title` TEXT NOT NULL,
+          `channelId` TEXT NOT NULL,
+          `channelName` TEXT NOT NULL,
+          `channelAvatarUrl` TEXT,
+          `category` TEXT NOT NULL,
+          `viewsText` TEXT NOT NULL,
+          `publishedAgo` TEXT NOT NULL,
+          `durationText` TEXT NOT NULL,
+          `durationSec` INTEGER NOT NULL,
+          `isLive` INTEGER NOT NULL,
+          `isShort` INTEGER NOT NULL,
+          `thumbnailUrl` TEXT,
+          `youtubeVideoId` TEXT,
+          `description` TEXT NOT NULL,
+          `updatedAt` INTEGER NOT NULL,
+          PRIMARY KEY(`id`)
+        )
+        """.trimIndent()
+      )
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `cached_channels` (
+          `id` TEXT NOT NULL,
+          `name` TEXT NOT NULL,
+          `handle` TEXT NOT NULL,
+          `subscriberCountText` TEXT NOT NULL,
+          `avatarColorHex` INTEGER NOT NULL,
+          `avatarInitials` TEXT NOT NULL,
+          `avatarUrl` TEXT,
+          `isVerified` INTEGER NOT NULL,
+          `description` TEXT NOT NULL,
+          PRIMARY KEY(`id`)
+        )
+        """.trimIndent()
+      )
+    }
+  }
 
 @Database(
   entities = [
@@ -108,8 +200,10 @@ interface StreamTubeDao {
     UserCommentEntity::class,
     SearchHistoryEntity::class,
     UserVideoEntity::class,
+    CachedVideoEntity::class,
+    CachedChannelEntity::class,
   ],
-  version = 1,
+  version = 2,
   exportSchema = false,
 )
 abstract class StreamTubeDatabase : RoomDatabase() {
@@ -127,6 +221,7 @@ abstract class StreamTubeDatabase : RoomDatabase() {
                 StreamTubeDatabase::class.java,
                 "streamtube_local.db",
               )
+              .addMigrations(MIGRATION_1_2)
               .build()
               .also { instance = it }
         }

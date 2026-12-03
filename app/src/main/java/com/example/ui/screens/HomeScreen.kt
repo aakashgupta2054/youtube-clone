@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,14 +34,18 @@ import com.example.model.VideoUiState
 import com.example.ui.components.CategoryChipsRow
 import com.example.ui.components.ShortsShelfSection
 import com.example.ui.components.VideoFeedCard
+import com.example.ui.theme.StreamRed
 
 @Composable
 fun HomeScreen(
   videos: List<VideoUiState>,
   shorts: List<VideoUiState>,
   selectedCategory: String,
+  isLoading: Boolean,
+  errorMessage: String?,
   bottomContentPadding: androidx.compose.ui.unit.Dp,
   onSelectCategory: (String) -> Unit,
+  onRetry: () -> Unit,
   onVideoClick: (VideoUiState) -> Unit,
   onShortClick: (VideoUiState) -> Unit,
   onChannelClick: (String) -> Unit,
@@ -50,7 +55,27 @@ fun HomeScreen(
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val isTabletOrWide = maxWidth >= 640.dp
 
-    if (videos.isEmpty()) {
+    if (isLoading && videos.isEmpty()) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        CategoryChipsRow(
+          categories = SampleCatalog.categories,
+          selectedCategory = selectedCategory,
+          onSelectCategory = onSelectCategory,
+          onExploreClick = onExploreClick,
+        )
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = StreamRed)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+              text = "Loading YouTube videos...",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+    } else if (videos.isEmpty()) {
       Column(modifier = Modifier.fillMaxSize()) {
         CategoryChipsRow(
           categories = SampleCatalog.categories,
@@ -71,26 +96,20 @@ fun HomeScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-              text = "No videos in \"$selectedCategory\" yet",
+              text = errorMessage ?: "No videos in \"$selectedCategory\" yet",
               style = MaterialTheme.typography.titleMedium,
               color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = "Switch back to All to explore trending videos and Shorts.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(modifier = Modifier.height(16.dp))
             Button(
-              onClick = { onSelectCategory("All") },
+              onClick = onRetry,
               colors =
                 ButtonDefaults.buttonColors(
                   containerColor = MaterialTheme.colorScheme.onSurface,
                   contentColor = MaterialTheme.colorScheme.surface,
                 ),
             ) {
-              Text("Show all videos")
+              Text("Retry")
             }
           }
         }

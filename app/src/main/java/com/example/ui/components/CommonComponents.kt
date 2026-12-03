@@ -147,28 +147,37 @@ fun ChannelAvatar(
         .then(if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier),
     contentAlignment = Alignment.Center,
   ) {
-    Box(
-      modifier =
-        Modifier
-          .fillMaxSize()
-          .clip(CircleShape)
-          .background(
-            Brush.linearGradient(
-              colors =
-                listOf(
-                  Color(channel.avatarColorHex),
-                  Color(channel.avatarColorHex).copy(alpha = 0.72f),
-                )
-            )
-          ),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = channel.avatarInitials,
-        color = Color.White,
-        fontWeight = FontWeight.Bold,
-        fontSize = (size.value * 0.36f).sp,
+    if (channel.avatarUrl != null) {
+      AsyncImage(
+        model = channel.avatarUrl,
+        contentDescription = channel.name,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().clip(CircleShape),
       )
+    } else {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .clip(CircleShape)
+            .background(
+              Brush.linearGradient(
+                colors =
+                  listOf(
+                    Color(channel.avatarColorHex),
+                    Color(channel.avatarColorHex).copy(alpha = 0.72f),
+                  )
+              )
+            ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = channel.avatarInitials,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+          fontSize = (size.value * 0.36f).sp,
+        )
+      }
     }
     if (showUnreadDot) {
       Box(
@@ -375,10 +384,13 @@ fun VideoThumbnailBox(
         .aspectRatio(16f / 9f)
         .background(Color(0xFF141414)),
   ) {
-    if (video.userMediaUri != null) {
+    val remoteOrLocalThumb = video.thumbnailUrl ?: video.userMediaUri
+    if (remoteOrLocalThumb != null) {
       AsyncImage(
-        model = video.userMediaUri,
+        model = remoteOrLocalThumb,
         contentDescription = video.title,
+        placeholder = painterResource(id = video.fallbackThumbRes),
+        error = painterResource(id = video.fallbackThumbRes),
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),
       )
@@ -555,10 +567,13 @@ fun ShortsShelfSection(
               .clickable { onShortClick(item) }
               .testTag("short_shelf_card_${item.video.id}"),
         ) {
-          if (item.video.userMediaUri != null) {
+          val shortThumb = item.video.thumbnailUrl ?: item.video.userMediaUri
+          if (shortThumb != null) {
             AsyncImage(
-              model = item.video.userMediaUri,
+              model = shortThumb,
               contentDescription = item.video.title,
+              placeholder = painterResource(id = item.video.fallbackThumbRes),
+              error = painterResource(id = item.video.fallbackThumbRes),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
             )

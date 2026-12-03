@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.SampleCatalog
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedVideoEntity
 import com.example.data.local.SearchHistoryEntity
 import com.example.data.local.StreamTubeDatabase
 import com.example.data.local.SubscriptionEntity
@@ -12,6 +14,7 @@ import com.example.data.local.ThemePreferencesRepository
 import com.example.data.local.UserCommentEntity
 import com.example.data.local.UserVideoEntity
 import com.example.data.local.VideoInteractionEntity
+import com.example.data.remote.YouTubeInnerTubeClient
 import com.example.model.Channel
 import com.example.model.CommentItem
 import com.example.model.MainTab
@@ -22,6 +25,8 @@ import com.example.model.VideoItem
 import com.example.model.VideoUiState
 import com.example.player.PlaybackState
 import com.example.player.VideoPlayerManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,11 +44,22 @@ data class StreamTubeUiState(
   val isSearchOpen: Boolean = false,
   val searchQuery: String = "",
   val searchHistory: List<String> = emptyList(),
+  val searchSuggestions: List<String> = emptyList(),
+  val isSearching: Boolean = false,
+  val hasSubmittedSearch: Boolean = false,
+  val searchError: String? = null,
+  val searchResults: List<VideoUiState> = emptyList(),
+  val isHomeLoading: Boolean = true,
+  val homeError: String? = null,
+  val isChannelLoading: Boolean = false,
   val allVideos: List<VideoUiState> = emptyList(),
   val homeFeedVideos: List<VideoUiState> = emptyList(),
   val shortsFeed: List<VideoUiState> = emptyList(),
   val subscribedChannels: List<Channel> = emptyList(),
   val subscriptionFeedVideos: List<VideoUiState> = emptyList(),
+  val channelFeedVideos: List<VideoUiState> = emptyList(),
+  val channelsMap: Map<String, Channel> = emptyMap(),
+  val relatedVideos: List<VideoUiState> = emptyList(),
   val activeVideoId: String? = null,
   val playerDisplayMode: PlayerDisplayMode = PlayerDisplayMode.HIDDEN,
   val isFullscreen: Boolean = false,
@@ -64,9 +80,8 @@ data class StreamTubeUiState(
 
   val upNextVideos: List<VideoUiState>
     get() =
-      allVideos
-        .filter { !it.video.isShort && it.video.id != activeVideoId }
-        .sortedByDescending { it.video.category == activeVideo?.video?.category }
+      if (relatedVideos.isNotEmpty()) relatedVideos.filter { it.video.id != activeVideoId }
+      else allVideos.filter { !it.video.isShort && it.video.id != activeVideoId }
 
   val unreadNotificationCount: Int
     get() = notifications.count { it.isUnread }
@@ -109,22 +124,72 @@ private data class PlayerUiOverlayState(
   val activeShortIndex: Int = 0,
 )
 
+private data class RemoteDataSnapshot(
+  val homeVideos: List<VideoItem> = emptyList(),
+  val isHomeLoading: Boolean = true,
+  val homeError: String? = null,
+  val shortsVideos: List<VideoItem> = emptyList(),
+  val searchResults: List<VideoItem> = emptyList(),
+  val searchSuggestions: List<String> = emptyList(),
+  val isSearching: Boolean = false,
+  val hasSubmittedSearch: Boolean = false,
+  val searchError: String? = null,
+  val relatedVideos: List<VideoItem> = emptyList(),
+  val channelVideos: List<VideoItem> = emptyList(),
+  val isChannelLoading: Boolean = false,
+  val channels: Map<String, Channel> = emptyMap(),
+  val patchedVideos: Map<String, VideoItem> = emptyMap(),
+)
+
+private data class DbSnapshot(
+  val interactions: List<VideoInteractionEntity>,
+  val subs: List<SubscriptionEntity>,
+  val comments: List<UserCommentEntity>,
+  val searches: List<SearchHistoryEntity>,
+  val userVideos: List<UserVideoEntity>,
+  val cachedVideos: List<CachedVideoEntity>,
+  val cachedChannels: List<CachedChannelEntity>,
+)
+
+private data class PrefsSnapshot(
+  val themeOverride: Boolean?,
+  val autoplayEnabled: Boolean,
+  val incognitoEnabled: Boolean,
+  val backgroundPlayEnabled: Boolean,
+)
+
 class StreamTubeViewModel(application: Application) : AndroidViewModel(application) {
   private val db = StreamTubeDatabase.getInstance(application)
   private val dao = db.streamTubeDao()
   private val prefs = ThemePreferencesRepository(application)
+  private val ytClient = YouTubeInnerTubeClient()
   val playerManager = VideoPlayerManager(application)
 
   val playbackState: StateFlow<PlaybackState> = playerManager.playbackState
 
   private val navState = MutableStateFlow(NavState())
   private val playerUiState = MutableStateFlow(PlayerUiOverlayState())
+  private val remoteState = MutableStateFlow(RemoteDataSnapshot())
   private val likedCommentIds = MutableStateFlow<Set<String>>(emptySet())
   private val notificationsState = MutableStateFlow(SampleCatalog.notifications)
   private val snackbarFlow = MutableStateFlow<String?>(null)
 
+  private var homeLoadJob: Job? = null
+  private var searchJob: Job? = null
+  private var suggestionsJob: Job? = null
+  private var watchDetailsJob: Job? = null
+  private var channelLoadJob: Job? = null
+
   init {
     seedDefaultSubscriptionsIfNeeded()
+    loadHomeFeed("All")
+    loadShortsFeed()
+    playerManager.onVideoEndedCallback = {
+      val state = uiState.value
+      if (state.autoplayEnabled && state.playerDisplayMode != PlayerDisplayMode.HIDDEN) {
+        state.upNextVideos.firstOrNull()?.let { openVideo(it.video.id) }
+      }
+    }
   }
 
   private fun seedDefaultSubscriptionsIfNeeded() {
@@ -137,7 +202,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     }
   }
 
-  private val dbFlow =
+  private val dbBaseFlow =
     combine(
       dao.observeInteractions(),
       dao.observeSubscriptions(),
@@ -145,7 +210,25 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       dao.observeSearchHistory(),
       dao.observeUserVideos(),
     ) { interactions, subs, comments, searches, userVideos ->
-      DbSnapshot(interactions, subs, comments, searches, userVideos)
+      listOf(interactions, subs, comments, searches, userVideos)
+    }
+
+  private val dbFlow =
+    combine(
+      dbBaseFlow,
+      dao.observeCachedVideos(),
+      dao.observeCachedChannels(),
+    ) { base, cachedVideos, cachedChannels ->
+      @Suppress("UNCHECKED_CAST")
+      DbSnapshot(
+        interactions = base[0] as List<VideoInteractionEntity>,
+        subs = base[1] as List<SubscriptionEntity>,
+        comments = base[2] as List<UserCommentEntity>,
+        searches = base[3] as List<SearchHistoryEntity>,
+        userVideos = base[4] as List<UserVideoEntity>,
+        cachedVideos = cachedVideos,
+        cachedChannels = cachedChannels,
+      )
     }
 
   private val prefsFlow =
@@ -158,19 +241,41 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       PrefsSnapshot(theme, auto, incog, bgPlay)
     }
 
+  private val miscFlow =
+    combine(likedCommentIds, notificationsState, snackbarFlow) { likedC, notifs, snack ->
+      Triple(likedC, notifs, snack)
+    }
+
   val uiState: StateFlow<StreamTubeUiState> =
     combine(
-      navState,
-      playerUiState,
+      combine(navState, playerUiState) { nav, pUi -> nav to pUi },
+      remoteState,
       dbFlow,
       prefsFlow,
-      combine(likedCommentIds, notificationsState, snackbarFlow) { likedC, notifs, snack ->
-        Triple(likedC, notifs, snack)
-      },
-    ) { nav, pUi, dbSnap, prefTriple, miscTriple ->
+      miscFlow,
+    ) { navPair, remote, dbSnap, prefTriple, miscTriple ->
+      val nav = navPair.first
+      val pUi = navPair.second
       val interactionMap = dbSnap.interactions.associateBy { it.videoId }
       val subMap = dbSnap.subs.associateBy { it.channelId }
-      val channelMap = SampleCatalog.channels.associateBy { it.id }
+
+      val cachedChannelModels =
+        dbSnap.cachedChannels.associate { cc ->
+          cc.id to
+            Channel(
+              id = cc.id,
+              name = cc.name,
+              handle = cc.handle,
+              subscriberCountText = cc.subscriberCountText,
+              avatarColorHex = cc.avatarColorHex,
+              avatarInitials = cc.avatarInitials,
+              avatarUrl = cc.avatarUrl,
+              isVerified = cc.isVerified,
+              description = cc.description,
+            )
+        }
+      val sampleChannelModels = SampleCatalog.channels.associateBy { it.id }
+      val channelMap = sampleChannelModels + cachedChannelModels + remote.channels
 
       val mappedUserVideos =
         dbSnap.userVideos.map { uv ->
@@ -195,45 +300,104 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
           )
         }
 
-      val combinedCatalog = mappedUserVideos + SampleCatalog.videos
-
-      val allVideoUi =
-        combinedCatalog.map { video ->
-          val ch = channelMap[video.channelId] ?: SampleCatalog.channels.first()
-          val inter = interactionMap[video.id]
-          val sub = subMap[ch.id]
-          val duration = video.durationSec.coerceAtLeast(1)
-          val progress =
-            if (inter != null && inter.watchProgressSec > 0) {
-              (inter.watchProgressSec.toFloat() / duration.toFloat()).coerceIn(0.05f, 1f)
-            } else {
-              0f
-            }
-          VideoUiState(
-            video = video,
-            channel = ch,
-            isLiked = inter?.isLiked ?: false,
-            isDisliked = inter?.isDisliked ?: false,
-            isWatchLater = inter?.isWatchLater ?: false,
-            isDownloaded = inter?.isDownloaded ?: false,
-            isSubscribed = sub != null,
-            isBellEnabled = sub?.bellEnabled ?: false,
-            watchProgressFraction = progress,
-            lastWatchedAt = inter?.lastWatchedAt ?: 0L,
+      val mappedCachedVideos =
+        dbSnap.cachedVideos.map { cv ->
+          VideoItem(
+            id = cv.id,
+            title = cv.title,
+            channelId = cv.channelId,
+            category = cv.category,
+            viewsText = cv.viewsText,
+            publishedAgo = cv.publishedAgo,
+            durationText = cv.durationText,
+            durationSec = cv.durationSec,
+            isLive = cv.isLive,
+            isShort = cv.isShort,
+            fallbackThumbRes = R.drawable.img_thumb_tech_1796290841528,
+            fallbackRawRes = R.raw.sample_tech,
+            accentColorHex = 0xFFFF0033,
+            videoUrl =
+              cv.youtubeVideoId?.let { "https://www.youtube.com/watch?v=$it" } ?: "",
+            youtubeVideoId = cv.youtubeVideoId,
+            thumbnailUrl = cv.thumbnailUrl,
+            description = cv.description,
+            baseLikes = 1200,
           )
         }
 
-      val homeVideos =
-        allVideoUi.filter { v ->
-          !v.video.isShort &&
-            (nav.category == "All" ||
-              (nav.category == "Live" && v.video.isLive) ||
-              v.video.category.equals(nav.category, ignoreCase = true))
+      fun toUiState(rawVideo: VideoItem): VideoUiState {
+        val video = remote.patchedVideos[rawVideo.id] ?: rawVideo
+        val ch =
+          channelMap[video.channelId]
+            ?: Channel(
+              id = video.channelId,
+              name = "YouTube Creator",
+              handle = "@creator",
+              subscriberCountText = "YouTube Channel",
+              avatarColorHex = 0xFFE53935L,
+              avatarInitials = "YT",
+            )
+        val inter = interactionMap[video.id]
+        val sub = subMap[ch.id]
+        val duration = video.durationSec.coerceAtLeast(1)
+        val progress =
+          if (inter != null && inter.watchProgressSec > 0) {
+            (inter.watchProgressSec.toFloat() / duration.toFloat()).coerceIn(0.05f, 1f)
+          } else {
+            0f
+          }
+        return VideoUiState(
+          video = video,
+          channel = ch,
+          isLiked = inter?.isLiked ?: false,
+          isDisliked = inter?.isDisliked ?: false,
+          isWatchLater = inter?.isWatchLater ?: false,
+          isDownloaded = inter?.isDownloaded ?: false,
+          isSubscribed = sub != null,
+          isBellEnabled = sub?.bellEnabled ?: false,
+          watchProgressFraction = progress,
+          lastWatchedAt = inter?.lastWatchedAt ?: 0L,
+        )
+      }
+
+      val activeHomeRaw =
+        if (remote.homeVideos.isNotEmpty()) {
+          mappedUserVideos.filter { !it.isShort } + remote.homeVideos
+        } else if (!remote.isHomeLoading) {
+          mappedUserVideos.filter { !it.isShort } +
+            SampleCatalog.videos.filter { v ->
+              !v.isShort &&
+                (nav.category == "All" ||
+                  (nav.category == "Live" && v.isLive) ||
+                  v.category.equals(nav.category, ignoreCase = true))
+            }
+        } else {
+          mappedUserVideos.filter { !it.isShort }
         }
 
-      val shorts = allVideoUi.filter { it.video.isShort }
+      val homeVideoUi = activeHomeRaw.distinctBy { it.id }.map(::toUiState)
 
-      val subscribedChans = SampleCatalog.channels.filter { subMap.containsKey(it.id) }
+      val activeShortsRaw =
+        if (remote.shortsVideos.isNotEmpty()) {
+          mappedUserVideos.filter { it.isShort } + remote.shortsVideos
+        } else {
+          mappedUserVideos.filter { it.isShort } + SampleCatalog.videos.filter { it.isShort }
+        }
+      val shortsUi = activeShortsRaw.distinctBy { it.id }.map(::toUiState)
+
+      val searchUi = remote.searchResults.distinctBy { it.id }.map(::toUiState)
+      val relatedUi = remote.relatedVideos.distinctBy { it.id }.map(::toUiState)
+      val channelFeedUi = remote.channelVideos.distinctBy { it.id }.map(::toUiState)
+
+      val combinedAllMap = linkedMapOf<String, VideoUiState>()
+      (homeVideoUi + shortsUi + searchUi + relatedUi + channelFeedUi +
+          mappedCachedVideos.map(::toUiState) + SampleCatalog.videos.map(::toUiState))
+        .forEach { item -> combinedAllMap.putIfAbsent(item.video.id, item) }
+      val allVideoUi = combinedAllMap.values.toList()
+
+      val subscribedChans =
+        dbSnap.subs.mapNotNull { sub -> channelMap[sub.channelId] }.distinctBy { it.id }
+
       val subFeed =
         allVideoUi.filter { v ->
           subMap.containsKey(v.channel.id) &&
@@ -241,7 +405,11 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
               "Shorts" -> v.video.isShort
               "Videos" -> !v.video.isShort && !v.video.isLive
               "Live" -> v.video.isLive
-              "Today" -> v.video.publishedAgo.contains("hour", true) || v.video.isLive || v.video.isUserCreated
+              "Today" ->
+                v.video.publishedAgo.contains("hour", true) ||
+                  v.video.publishedAgo.contains("minute", true) ||
+                  v.video.isLive ||
+                  v.video.isUserCreated
               "Unwatched" -> v.lastWatchedAt == 0L
               else -> true
             }
@@ -275,11 +443,22 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
         isSearchOpen = nav.isSearchOpen,
         searchQuery = nav.searchQuery,
         searchHistory = dbSnap.searches.map { it.query },
+        searchSuggestions = remote.searchSuggestions,
+        isSearching = remote.isSearching,
+        hasSubmittedSearch = remote.hasSubmittedSearch,
+        searchError = remote.searchError,
+        searchResults = searchUi,
+        isHomeLoading = remote.isHomeLoading,
+        homeError = remote.homeError,
+        isChannelLoading = remote.isChannelLoading,
         allVideos = allVideoUi,
-        homeFeedVideos = homeVideos,
-        shortsFeed = shorts,
+        homeFeedVideos = homeVideoUi,
+        shortsFeed = shortsUi,
         subscribedChannels = subscribedChans,
         subscriptionFeedVideos = subFeed,
+        channelFeedVideos = channelFeedUi,
+        channelsMap = channelMap,
+        relatedVideos = relatedUi,
         activeVideoId = pUi.activeVideoId,
         playerDisplayMode = pUi.displayMode,
         isFullscreen = pUi.isFullscreen,
@@ -301,8 +480,49 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       initialValue = StreamTubeUiState(),
     )
 
+  fun loadHomeFeed(category: String) {
+    homeLoadJob?.cancel()
+    homeLoadJob =
+      viewModelScope.launch {
+        remoteState.update { it.copy(isHomeLoading = true, homeError = null) }
+        val result = ytClient.fetchHomeFeed(category)
+        if (result.videos.isNotEmpty()) {
+          val newChannelMap = result.channels.associateBy { it.id }
+          remoteState.update {
+            it.copy(
+              homeVideos = result.videos,
+              isHomeLoading = false,
+              homeError = null,
+              channels = it.channels + newChannelMap,
+            )
+          }
+        } else {
+          remoteState.update {
+            it.copy(
+              isHomeLoading = false,
+              homeError = "Could not load YouTube feed. Check your internet connection.",
+            )
+          }
+        }
+      }
+  }
+
+  private fun loadShortsFeed() {
+    viewModelScope.launch {
+      val result = ytClient.fetchShortsFeed()
+      if (result.videos.isNotEmpty()) {
+        val newChannelMap = result.channels.associateBy { it.id }
+        remoteState.update {
+          it.copy(
+            shortsVideos = result.videos,
+            channels = it.channels + newChannelMap,
+          )
+        }
+      }
+    }
+  }
+
   fun selectTab(tab: MainTab) {
-    // Pause main player if entering Shorts; resume Shorts playback
     if (tab == MainTab.SHORTS && playerUiState.value.displayMode == PlayerDisplayMode.EXPANDED) {
       playerUiState.update { it.copy(displayMode = PlayerDisplayMode.MINI, isFullscreen = false) }
     }
@@ -320,6 +540,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
 
   fun selectCategory(category: String) {
     navState.update { it.copy(category = category) }
+    loadHomeFeed(category)
   }
 
   fun selectSubFilter(filter: String) {
@@ -336,16 +557,67 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
 
   fun updateSearchQuery(query: String) {
     navState.update { it.copy(searchQuery = query) }
+    if (query.isBlank()) {
+      suggestionsJob?.cancel()
+      remoteState.update {
+        it.copy(
+          searchSuggestions = emptyList(),
+          searchResults = emptyList(),
+          hasSubmittedSearch = false,
+          searchError = null,
+        )
+      }
+      return
+    }
+    suggestionsJob?.cancel()
+    suggestionsJob =
+      viewModelScope.launch {
+        delay(200L)
+        val suggestions = ytClient.fetchSearchSuggestions(query)
+        remoteState.update { it.copy(searchSuggestions = suggestions) }
+      }
   }
 
   fun submitSearch(query: String) {
     val trimmed = query.trim()
+    if (trimmed.isEmpty()) return
     navState.update { it.copy(searchQuery = trimmed) }
-    if (trimmed.isNotEmpty() && !uiState.value.incognitoEnabled) {
+    if (!uiState.value.incognitoEnabled) {
       viewModelScope.launch {
         dao.upsertSearchHistory(SearchHistoryEntity(query = trimmed))
       }
     }
+    searchJob?.cancel()
+    searchJob =
+      viewModelScope.launch {
+        remoteState.update {
+          it.copy(
+            isSearching = true,
+            hasSubmittedSearch = true,
+            searchError = null,
+          )
+        }
+        val result = ytClient.searchVideos(trimmed)
+        if (result.videos.isNotEmpty()) {
+          val newChannelMap = result.channels.associateBy { it.id }
+          remoteState.update {
+            it.copy(
+              searchResults = result.videos,
+              isSearching = false,
+              searchError = null,
+              channels = it.channels + newChannelMap,
+            )
+          }
+        } else {
+          remoteState.update {
+            it.copy(
+              searchResults = emptyList(),
+              isSearching = false,
+              searchError = "No YouTube results returned. Check connection and try again.",
+            )
+          }
+        }
+      }
   }
 
   fun removeSearchHistoryItem(query: String) {
@@ -357,6 +629,24 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       playerUiState.update { it.copy(displayMode = PlayerDisplayMode.MINI, isFullscreen = false) }
     }
     navState.update { it.copy(channelId = channelId, playlist = null, isSearchOpen = false) }
+    val channel = uiState.value.channelsMap[channelId] ?: return
+    if (channelId == SampleCatalog.userChannel.id) {
+      remoteState.update { it.copy(channelVideos = emptyList(), isChannelLoading = false) }
+      return
+    }
+    channelLoadJob?.cancel()
+    channelLoadJob =
+      viewModelScope.launch {
+        remoteState.update { it.copy(isChannelLoading = true, channelVideos = emptyList()) }
+        val res = ytClient.fetchChannelVideos(channel)
+        remoteState.update {
+          it.copy(
+            channelVideos = res.videos,
+            isChannelLoading = false,
+            channels = it.channels + res.channels.associateBy { c -> c.id },
+          )
+        }
+      }
   }
 
   fun closeChannel() {
@@ -375,10 +665,13 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     val target = uiState.value.allVideos.firstOrNull { it.video.id == videoId } ?: return
     if (target.video.isShort) {
       val shortIndex = uiState.value.shortsFeed.indexOfFirst { it.video.id == videoId }.coerceAtLeast(0)
-      navState.update { it.copy(tab = MainTab.SHORTS, isSearchOpen = false, channelId = null, playlist = null) }
+      navState.update {
+        it.copy(tab = MainTab.SHORTS, isSearchOpen = false, channelId = null, playlist = null)
+      }
       playShort(videoId, shortIndex)
       return
     }
+
     playerUiState.update {
       it.copy(
         activeVideoId = videoId,
@@ -387,15 +680,22 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       )
     }
     navState.update { it.copy(isSearchOpen = false) }
+
     playerManager.playMedia(
       urlOrUri = target.video.videoUrl,
+      youtubeVideoId = target.video.youtubeVideoId,
       title = target.video.title,
       artist = target.channel.name,
       artworkThumbRes = target.video.fallbackThumbRes,
-      fallbackRawRes = target.video.fallbackRawRes,
       loop = false,
     )
+    cacheVideoAndChannel(target)
     recordWatchHistory(videoId)
+
+    val ytId = target.video.youtubeVideoId
+    if (ytId != null) {
+      loadWatchDetailsForVideo(target, ytId)
+    }
   }
 
   fun playShort(videoId: String, index: Int) {
@@ -409,13 +709,94 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     }
     playerManager.playMedia(
       urlOrUri = target.video.videoUrl,
+      youtubeVideoId = target.video.youtubeVideoId,
       title = target.video.title,
       artist = target.channel.name,
       artworkThumbRes = target.video.fallbackThumbRes,
-      fallbackRawRes = target.video.fallbackRawRes,
       loop = true,
     )
+    cacheVideoAndChannel(target)
     recordWatchHistory(videoId)
+
+    val ytId = target.video.youtubeVideoId
+    if (ytId != null) {
+      loadWatchDetailsForVideo(target, ytId)
+    }
+  }
+
+  private fun loadWatchDetailsForVideo(target: VideoUiState, ytId: String) {
+    watchDetailsJob?.cancel()
+    watchDetailsJob =
+      viewModelScope.launch {
+        val details = ytClient.fetchWatchDetails(ytId)
+        remoteState.update { cur ->
+          val updatedVideo =
+            target.video.copy(
+              description = details.fullDescription?.takeIf { it.isNotBlank() } ?: target.video.description,
+              chapters = if (details.chapters.isNotEmpty()) details.chapters else target.video.chapters,
+              baseLikes = details.likesEstimate ?: target.video.baseLikes,
+            )
+          val updatedChannel =
+            details.subscriberCountText?.let { subTxt ->
+              target.channel.copy(subscriberCountText = subTxt)
+            } ?: target.channel
+
+          cur.copy(
+            relatedVideos = details.relatedVideos,
+            channels = cur.channels +
+              details.relatedChannels.associateBy { it.id } +
+              (updatedChannel.id to updatedChannel),
+            patchedVideos = cur.patchedVideos + (updatedVideo.id to updatedVideo),
+          )
+        }
+        details.directStreamUrl?.let { streamUrl ->
+          playerManager.upgradeYouTubeStreamIfReady(ytId, streamUrl)
+        }
+      }
+  }
+
+  private fun cacheVideoAndChannel(videoUi: VideoUiState) {
+    if (videoUi.video.isUserCreated) return
+    viewModelScope.launch {
+      val v = videoUi.video
+      val c = videoUi.channel
+      dao.upsertCachedChannels(
+        listOf(
+          CachedChannelEntity(
+            id = c.id,
+            name = c.name,
+            handle = c.handle,
+            subscriberCountText = c.subscriberCountText,
+            avatarColorHex = c.avatarColorHex,
+            avatarInitials = c.avatarInitials,
+            avatarUrl = c.avatarUrl,
+            isVerified = c.isVerified,
+            description = c.description,
+          )
+        )
+      )
+      dao.upsertCachedVideos(
+        listOf(
+          CachedVideoEntity(
+            id = v.id,
+            title = v.title,
+            channelId = c.id,
+            channelName = c.name,
+            channelAvatarUrl = c.avatarUrl,
+            category = v.category,
+            viewsText = v.viewsText,
+            publishedAgo = v.publishedAgo,
+            durationText = v.durationText,
+            durationSec = v.durationSec,
+            isLive = v.isLive,
+            isShort = v.isShort,
+            thumbnailUrl = v.thumbnailUrl,
+            youtubeVideoId = v.youtubeVideoId,
+            description = v.description,
+          )
+        )
+      )
+    }
   }
 
   private fun recordWatchHistory(videoId: String) {
@@ -470,6 +851,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun toggleLike(videoId: String) {
+    uiState.value.allVideos.firstOrNull { it.video.id == videoId }?.let(::cacheVideoAndChannel)
     viewModelScope.launch {
       val existing = dao.getInteraction(videoId) ?: VideoInteractionEntity(videoId = videoId)
       val nextLiked = !existing.isLiked
@@ -497,6 +879,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun toggleWatchLater(videoId: String) {
+    uiState.value.allVideos.firstOrNull { it.video.id == videoId }?.let(::cacheVideoAndChannel)
     viewModelScope.launch {
       val existing = dao.getInteraction(videoId) ?: VideoInteractionEntity(videoId = videoId)
       val next = !existing.isWatchLater
@@ -506,6 +889,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun toggleDownload(videoId: String) {
+    uiState.value.allVideos.firstOrNull { it.video.id == videoId }?.let(::cacheVideoAndChannel)
     viewModelScope.launch {
       val existing = dao.getInteraction(videoId) ?: VideoInteractionEntity(videoId = videoId)
       val next = !existing.isDownloaded
@@ -515,6 +899,25 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun toggleSubscribe(channelId: String) {
+    uiState.value.channelsMap[channelId]?.let { ch ->
+      viewModelScope.launch {
+        dao.upsertCachedChannels(
+          listOf(
+            CachedChannelEntity(
+              id = ch.id,
+              name = ch.name,
+              handle = ch.handle,
+              subscriberCountText = ch.subscriberCountText,
+              avatarColorHex = ch.avatarColorHex,
+              avatarInitials = ch.avatarInitials,
+              avatarUrl = ch.avatarUrl,
+              isVerified = ch.isVerified,
+              description = ch.description,
+            )
+          )
+        )
+      }
+    }
     viewModelScope.launch {
       val existing = dao.getSubscription(channelId)
       if (existing != null) {
@@ -624,18 +1027,3 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     playerManager.release()
   }
 }
-
-private data class DbSnapshot(
-  val interactions: List<VideoInteractionEntity>,
-  val subs: List<SubscriptionEntity>,
-  val comments: List<UserCommentEntity>,
-  val searches: List<SearchHistoryEntity>,
-  val userVideos: List<UserVideoEntity>,
-)
-
-private data class PrefsSnapshot(
-  val themeOverride: Boolean?,
-  val autoplayEnabled: Boolean,
-  val incognitoEnabled: Boolean,
-  val backgroundPlayEnabled: Boolean,
-)

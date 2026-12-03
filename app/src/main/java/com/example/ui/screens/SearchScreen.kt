@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,10 +37,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -47,12 +49,17 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.VideoUiState
 import com.example.ui.components.VideoFeedCard
+import com.example.ui.theme.StreamRed
 
 @Composable
 fun SearchScreen(
   query: String,
   searchHistory: List<String>,
-  allVideos: List<VideoUiState>,
+  searchSuggestions: List<String>,
+  searchResults: List<VideoUiState>,
+  isSearching: Boolean,
+  hasSubmittedSearch: Boolean,
+  searchError: String?,
   bottomContentPadding: Dp,
   onQueryChange: (String) -> Unit,
   onSubmitSearch: (String) -> Unit,
@@ -63,21 +70,18 @@ fun SearchScreen(
   onMoreClick: (VideoUiState) -> Unit,
 ) {
   BackHandler(onBack = onBack)
+  val keyboardController = LocalSoftwareKeyboardController.current
 
-  val results =
-    remember(query, allVideos) {
-      val q = query.trim()
-      if (q.isEmpty()) emptyList()
-      else {
-        allVideos.filter {
-          it.video.title.contains(q, ignoreCase = true) ||
-            it.channel.name.contains(q, ignoreCase = true) ||
-            it.video.category.contains(q, ignoreCase = true)
-        }
-      }
-    }
-
-  val trendingTags = listOf("Desk Setup", "Tokyo", "Gaming", "Lo-Fi", "Compose", "Shorts")
+  val trendingTags =
+    listOf(
+      "Trending songs 2026",
+      "Tech reviews",
+      "Gaming highlights",
+      "Lo-Fi beats",
+      "Kotlin Jetpack Compose",
+      "Podcasts",
+      "Shorts",
+    )
 
   Column(
     modifier =
@@ -116,7 +120,13 @@ fun SearchScreen(
               ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(query) }),
+            keyboardActions =
+              KeyboardActions(
+                onSearch = {
+                  keyboardController?.hide()
+                  onSubmitSearch(query)
+                }
+              ),
             decorationBox = { innerTextField ->
               if (query.isEmpty()) {
                 Text(
@@ -144,45 +154,116 @@ fun SearchScreen(
           }
         }
       }
-      Spacer(modifier = Modifier.width(8.dp))
+      IconButton(
+        onClick = {
+          if (query.isNotBlank()) {
+            keyboardController?.hide()
+            onSubmitSearch(query)
+          }
+        },
+        modifier = Modifier.testTag("search_submit_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Search,
+          contentDescription = "Search",
+        )
+      }
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-    if (query.isBlank()) {
-      LazyColumn(
-        contentPadding = PaddingValues(bottom = bottomContentPadding),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        if (searchHistory.isNotEmpty()) {
-          items(searchHistory, key = { it }) { pastQuery ->
+    when {
+      isSearching -> {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = StreamRed)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+              text = "Searching YouTube for \"$query\"...",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      hasSubmittedSearch && searchResults.isNotEmpty() -> {
+        LazyColumn(
+          contentPadding = PaddingValues(top = 8.dp, bottom = bottomContentPadding),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          items(searchResults, key = { it.video.id }) { video ->
+            VideoFeedCard(
+              videoState = video,
+              onVideoClick = { onVideoClick(video) },
+              onChannelClick = { onChannelClick(video.channel.id) },
+              onMoreClick = { onMoreClick(video) },
+            )
+          }
+        }
+      }
+
+      hasSubmittedSearch && searchResults.isEmpty() -> {
+        Box(
+          modifier = Modifier.fillMaxSize().padding(32.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = searchError ?: stringResource(R.string.no_results_title),
+              style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+              text = stringResource(R.string.no_results_subtitle),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(onClick = { onSubmitSearch(query) }) {
+              Text("Search again")
+            }
+          }
+        }
+      }
+
+      query.isNotBlank() && searchSuggestions.isNotEmpty() -> {
+        LazyColumn(
+          contentPadding = PaddingValues(bottom = bottomContentPadding),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          items(searchSuggestions, key = { it }) { suggestion ->
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .clickable { onSubmitSearch(pastQuery) }
+                  .clickable {
+                    keyboardController?.hide()
+                    onSubmitSearch(suggestion)
+                  }
                   .padding(horizontal = 16.dp, vertical = 12.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
-                imageVector = Icons.Default.History,
+                imageVector = Icons.Default.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
               )
               Spacer(modifier = Modifier.width(16.dp))
               Text(
-                text = pastQuery,
+                text = suggestion,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.weight(1f),
               )
               IconButton(
-                onClick = { onRemoveHistory(pastQuery) },
+                onClick = { onQueryChange(suggestion) },
                 modifier = Modifier.size(32.dp),
               ) {
                 Icon(
                   imageVector = Icons.Default.NorthWest,
-                  contentDescription = "Remove search item",
+                  contentDescription = "Fill query",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.size(18.dp),
                 )
@@ -190,69 +271,83 @@ fun SearchScreen(
             }
           }
         }
+      }
 
-        item {
-          Text(
-            text = "Trending searches",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-          )
-        }
-        items(trendingTags, key = { it }) { tag ->
-          Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .clickable { onSubmitSearch(tag) }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = Icons.Default.Search,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(16.dp))
-            Text(text = tag, style = MaterialTheme.typography.bodyLarge)
+      else -> {
+        LazyColumn(
+          contentPadding = PaddingValues(bottom = bottomContentPadding),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          if (searchHistory.isNotEmpty()) {
+            items(searchHistory, key = { it }) { pastQuery ->
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                      keyboardController?.hide()
+                      onSubmitSearch(pastQuery)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Default.History,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                  text = pastQuery,
+                  style = MaterialTheme.typography.bodyLarge,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = { onRemoveHistory(pastQuery) },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Remove search item",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
           }
-        }
-      }
-    } else if (results.isEmpty()) {
-      Box(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Text(
-            text = stringResource(R.string.no_results_title),
-            style = MaterialTheme.typography.titleMedium,
-          )
-          Spacer(modifier = Modifier.height(6.dp))
-          Text(
-            text = stringResource(R.string.no_results_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-    } else {
-      LazyColumn(
-        contentPadding = PaddingValues(top = 8.dp, bottom = bottomContentPadding),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(results, key = { it.video.id }) { video ->
-          VideoFeedCard(
-            videoState = video,
-            onVideoClick = {
-              onSubmitSearch(query)
-              onVideoClick(video)
-            },
-            onChannelClick = { onChannelClick(video.channel.id) },
-            onMoreClick = { onMoreClick(video) },
-          )
+
+          item {
+            Text(
+              text = "Trending searches",
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+          }
+          items(trendingTags, key = { it }) { tag ->
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    keyboardController?.hide()
+                    onSubmitSearch(tag)
+                  }
+                  .padding(horizontal = 16.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(16.dp))
+              Text(text = tag, style = MaterialTheme.typography.bodyLarge)
+            }
+          }
         }
       }
     }

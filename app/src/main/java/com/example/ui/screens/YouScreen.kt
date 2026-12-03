@@ -208,6 +208,7 @@ fun YouScreen(
             title = stringResource(R.string.watch_later),
             count = watchLaterVideos.size,
             icon = Icons.Default.WatchLater,
+            thumbUrl = watchLaterVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
             thumbRes = watchLaterVideos.firstOrNull()?.video?.fallbackThumbRes,
             onClick = { onOpenPlaylist(PlaylistCategory.WATCH_LATER) },
           )
@@ -217,6 +218,7 @@ fun YouScreen(
             title = stringResource(R.string.liked_videos),
             count = likedVideos.size,
             icon = Icons.Default.ThumbUp,
+            thumbUrl = likedVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
             thumbRes = likedVideos.firstOrNull()?.video?.fallbackThumbRes,
             onClick = { onOpenPlaylist(PlaylistCategory.LIKED_VIDEOS) },
           )
@@ -226,6 +228,7 @@ fun YouScreen(
             title = "Downloads",
             count = downloadedVideos.size,
             icon = Icons.Default.Download,
+            thumbUrl = downloadedVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
             thumbRes = downloadedVideos.firstOrNull()?.video?.fallbackThumbRes,
             onClick = { onOpenPlaylist(PlaylistCategory.DOWNLOADS) },
           )
@@ -328,10 +331,13 @@ private fun CompactHistoryCard(videoState: VideoUiState, onClick: () -> Unit) {
           .aspectRatio(16f / 9f)
           .clip(RoundedCornerShape(10.dp)),
     ) {
-      if (video.userMediaUri != null) {
+      val historyThumb = video.thumbnailUrl ?: video.userMediaUri
+      if (historyThumb != null) {
         AsyncImage(
-          model = video.userMediaUri,
+          model = historyThumb,
           contentDescription = video.title,
+          placeholder = painterResource(id = video.fallbackThumbRes),
+          error = painterResource(id = video.fallbackThumbRes),
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
         )
@@ -374,6 +380,7 @@ private fun PlaylistSummaryCard(
   title: String,
   count: Int,
   icon: ImageVector,
+  thumbUrl: String?,
   thumbRes: Int?,
   onClick: () -> Unit,
 ) {
@@ -393,7 +400,15 @@ private fun PlaylistSummaryCard(
           .background(MaterialTheme.colorScheme.surfaceContainerHigh),
       contentAlignment = Alignment.Center,
     ) {
-      if (thumbRes != null) {
+      if (thumbUrl != null) {
+        AsyncImage(
+          model = thumbUrl,
+          contentDescription = title,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))
+      } else if (thumbRes != null) {
         Image(
           painter = painterResource(id = thumbRes),
           contentDescription = title,
@@ -468,6 +483,7 @@ private fun YouMenuRow(
 fun ChannelDetailScreen(
   channel: Channel,
   channelVideos: List<VideoUiState>,
+  isLoading: Boolean = false,
   isSubscribed: Boolean,
   bottomContentPadding: Dp,
   onBack: () -> Unit,
@@ -564,7 +580,16 @@ fun ChannelDetailScreen(
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 
-    if (channelVideos.isEmpty()) {
+    if (isLoading && channelVideos.isEmpty()) {
+      item {
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(40.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          androidx.compose.material3.CircularProgressIndicator(color = StreamRed)
+        }
+      }
+    } else if (channelVideos.isEmpty()) {
       item {
         Box(
           modifier = Modifier.fillMaxWidth().padding(32.dp),

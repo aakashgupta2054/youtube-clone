@@ -6,17 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.LayoutInflater
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -32,19 +28,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.data.SampleCatalog
 import com.example.model.MainTab
+import com.example.model.PlaybackEngineMode
 import com.example.model.PlayerDisplayMode
 import com.example.model.PlaylistCategory
 import com.example.model.VideoUiState
@@ -59,6 +61,7 @@ import com.example.ui.components.StreamTubeBottomNav
 import com.example.ui.components.StreamTubeTopBar
 import com.example.ui.components.ThemePickerSheet
 import com.example.ui.components.VideoOptionsBottomSheet
+import com.example.ui.components.YouTubeWebPlayer
 import com.example.ui.screens.ChannelDetailScreen
 import com.example.ui.screens.ExpandedWatchPlayerScreen
 import com.example.ui.screens.HomeScreen
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun StreamTubeApp(
   viewModel: StreamTubeViewModel,
@@ -143,6 +147,48 @@ fun StreamTubeApp(
   val snackbarHostState = remember { SnackbarHostState() }
   val player by viewModel.playerManager.playerFlow.collectAsStateWithLifecycle()
   var askedNotificationPermission by remember { mutableStateOf(false) }
+
+  val currentPlaybackState by rememberUpdatedState(playbackState)
+  val currentPlayer by rememberUpdatedState(player)
+  val currentBgPlay by rememberUpdatedState(uiState.backgroundPlayEnabled)
+
+  // Single persistent player surface (ExoPlayer OR YouTube WebView) shared across Expanded & Miniplayer
+  val sharedVideoSurface =
+    remember(viewModel.playerManager) {
+      movableContentOf<Modifier> { surfaceModifier ->
+        val pState = currentPlaybackState
+        val ytId = pState.activeYoutubeVideoId
+        if (pState.engineMode != PlaybackEngineMode.EXOPLAYER && ytId != null) {
+          YouTubeWebPlayer(
+            videoId = ytId,
+            engineMode = pState.engineMode,
+            backgroundPlayEnabled = currentBgPlay,
+            playerManager = viewModel.playerManager,
+            modifier = surfaceModifier,
+          )
+        } else {
+          val exo = currentPlayer
+          AndroidView(
+            factory = { ctx ->
+              val view =
+                LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
+                  as PlayerView
+              view.apply {
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                this.player = exo
+              }
+            },
+            update = { view ->
+              if (view.player !== exo) {
+                view.player = exo
+              }
+            },
+            modifier = surfaceModifier,
+          )
+        }
+      }
+    }
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -181,6 +227,8 @@ fun StreamTubeApp(
   }
 
   val hasMiniPlayer = uiState.playerDisplayMode == PlayerDisplayMode.MINI && uiState.activeVideo != null
+  val isExpandedPlayer =
+    uiState.playerDisplayMode == PlayerDisplayMode.EXPANDED && uiState.activeVideo != null
   val bottomContentPadding = if (hasMiniPlayer) 144.dp else 82.dp
 
   Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -215,7 +263,11 @@ fun StreamTubeApp(
             SearchScreen(
               query = uiState.searchQuery,
               searchHistory = uiState.searchHistory,
-              allVideos = uiState.allVideos,
+              searchSuggestions = uiState.searchSuggestions,
+              searchResults = uiState.searchResults,
+              isSearching = uiState.isSearching,
+              hasSubmittedSearch = uiState.hasSubmittedSearch,
+              searchError = uiState.searchError,
               bottomContentPadding = bottomContentPadding,
               onQueryChange = viewModel::updateSearchQuery,
               onSubmitSearch = viewModel::submitSearch,
@@ -228,13 +280,21 @@ fun StreamTubeApp(
           }
           uiState.activeChannelId != null -> {
             val channel =
-              SampleCatalog.channels.firstOrNull { it.id == uiState.activeChannelId }
+              uiState.channelsMap[uiState.activeChannelId]
                 ?: SampleCatalog.channels.first()
-            val channelVideos = uiState.allVideos.filter { it.channel.id == channel.id }
+            val channelVideos =
+              if (channel.id == SampleCatalog.userChannel.id) {
+                uiState.userCreatedVideos
+              } else {
+                uiState.channelFeedVideos.ifEmpty {
+                  uiState.allVideos.filter { it.channel.id == channel.id }
+                }
+              }
             val isSub = uiState.subscribedChannels.any { it.id == channel.id }
             ChannelDetailScreen(
               channel = channel,
               channelVideos = channelVideos,
+              isLoading = uiState.isChannelLoading,
               isSubscribed = isSub,
               bottomContentPadding = bottomContentPadding,
               onBack = viewModel::closeChannel,
@@ -270,8 +330,11 @@ fun StreamTubeApp(
                   videos = uiState.homeFeedVideos,
                   shorts = uiState.shortsFeed,
                   selectedCategory = uiState.selectedCategory,
+                  isLoading = uiState.isHomeLoading,
+                  errorMessage = uiState.homeError,
                   bottomContentPadding = bottomContentPadding,
                   onSelectCategory = viewModel::selectCategory,
+                  onRetry = { viewModel.loadHomeFeed(uiState.selectedCategory) },
                   onVideoClick = { viewModel.openVideo(it.video.id) },
                   onShortClick = { viewModel.openVideo(it.video.id) },
                   onChannelClick = viewModel::openChannel,
@@ -284,7 +347,9 @@ fun StreamTubeApp(
                   shorts = uiState.shortsFeed,
                   activeShortIndex = uiState.activeShortIndex,
                   player = player,
+                  playerManager = viewModel.playerManager,
                   playbackState = playbackState,
+                  backgroundPlayEnabled = uiState.backgroundPlayEnabled,
                   onPageSelected = { item, index -> viewModel.playShort(item.video.id, index) },
                   onTogglePlayPause = viewModel.playerManager::togglePlayPause,
                   onToggleMute = viewModel.playerManager::toggleMute,
@@ -331,15 +396,12 @@ fun StreamTubeApp(
       }
 
       // Docked Miniplayer + Bottom Navigation Bar
-      AnimatedVisibility(
-        visible = hasMiniPlayer,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
-      ) {
+      if (hasMiniPlayer) {
         uiState.activeVideo?.let { active ->
           MiniPlayerBar(
             videoState = active,
             playbackState = playbackState,
+            playerSurface = sharedVideoSurface,
             onExpand = viewModel::expandPlayer,
             onTogglePlayPause = viewModel.playerManager::togglePlayPause,
             onClose = viewModel::closePlayer,
@@ -359,18 +421,14 @@ fun StreamTubeApp(
     }
 
     // Expanded Full Watch Player Overlay
-    AnimatedVisibility(
-      visible = uiState.playerDisplayMode == PlayerDisplayMode.EXPANDED && uiState.activeVideo != null,
-      enter = slideInVertically { it / 3 } + fadeIn(),
-      exit = slideOutVertically { it / 2 } + fadeOut(),
-    ) {
+    if (isExpandedPlayer) {
       uiState.activeVideo?.let { active ->
         ExpandedWatchPlayerScreen(
           videoState = active,
           upNextVideos = uiState.upNextVideos,
           comments = uiState.commentsForActiveVideo,
-          player = player,
           playbackState = playbackState,
+          playerSurface = sharedVideoSurface,
           isFullscreen = uiState.isFullscreen,
           captionsEnabled = uiState.captionsEnabled,
           autoplayEnabled = uiState.autoplayEnabled,
@@ -505,12 +563,15 @@ fun StreamTubeApp(
 }
 
 private fun shareVideo(context: Context, videoState: VideoUiState) {
+  val url =
+    videoState.video.youtubeVideoId?.let { "https://youtu.be/$it" }
+      ?: videoState.video.videoUrl
   val sendIntent =
     Intent().apply {
       action = Intent.ACTION_SEND
       putExtra(
         Intent.EXTRA_TEXT,
-        "Watch \"${videoState.video.title}\" by ${videoState.channel.name} on StreamTube!",
+        "Watch \"${videoState.video.title}\" by ${videoState.channel.name}: $url",
       )
       type = "text/plain"
     }

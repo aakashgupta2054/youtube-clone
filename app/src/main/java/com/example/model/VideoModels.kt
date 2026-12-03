@@ -16,6 +16,12 @@ enum class PlayerDisplayMode {
   MINI,
 }
 
+enum class PlaybackEngineMode {
+  EXOPLAYER,
+  YOUTUBE_EMBED,
+  YOUTUBE_MOBILE_WEB,
+}
+
 enum class PlaylistCategory(val title: String) {
   HISTORY("History"),
   WATCH_LATER("Watch later"),
@@ -43,8 +49,9 @@ data class Channel(
   val subscriberCountText: String,
   val avatarColorHex: Long,
   val avatarInitials: String,
+  val avatarUrl: String? = null,
   val isVerified: Boolean = true,
-  val description: String,
+  val description: String = "",
 )
 
 data class VideoItem(
@@ -62,6 +69,8 @@ data class VideoItem(
   @RawRes val fallbackRawRes: Int,
   val accentColorHex: Long,
   val videoUrl: String,
+  val youtubeVideoId: String? = null,
+  val thumbnailUrl: String? = null,
   val description: String,
   val baseLikes: Int,
   val chapters: List<VideoChapter> = emptyList(),

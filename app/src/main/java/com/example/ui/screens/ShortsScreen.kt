@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -79,9 +78,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.PlaybackEngineMode
 import com.example.model.VideoUiState
 import com.example.player.PlaybackState
+import com.example.player.VideoPlayerManager
 import com.example.ui.components.ChannelAvatar
+import com.example.ui.components.YouTubeWebPlayer
 import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.StreamRed
 import kotlinx.coroutines.delay
@@ -92,7 +94,9 @@ fun ShortsScreen(
   shorts: List<VideoUiState>,
   activeShortIndex: Int,
   player: Player?,
+  playerManager: VideoPlayerManager,
   playbackState: PlaybackState,
+  backgroundPlayEnabled: Boolean,
   onPageSelected: (VideoUiState, Int) -> Unit,
   onTogglePlayPause: () -> Unit,
   onToggleMute: () -> Unit,
@@ -158,11 +162,13 @@ fun ShortsScreen(
             }
             .testTag("short_page_${item.video.id}"),
       ) {
-        // Fallback thumbnail always beneath video surface
-        if (item.video.userMediaUri != null) {
+        val thumb = item.video.thumbnailUrl ?: item.video.userMediaUri
+        if (thumb != null) {
           AsyncImage(
-            model = item.video.userMediaUri,
+            model = thumb,
             contentDescription = item.video.title,
+            placeholder = painterResource(id = item.video.fallbackThumbRes),
+            error = painterResource(id = item.video.fallbackThumbRes),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
           )
@@ -175,26 +181,41 @@ fun ShortsScreen(
           )
         }
 
-        // Real Media3 ExoPlayer TextureView surface on active settled page
+        // Real video playback surface on active settled page (ExoPlayer or YouTube WebView)
         if (isCurrentPage && page == pagerState.settledPage) {
-          AndroidView(
-            factory = { ctx ->
-              val view =
-                LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
-                  as PlayerView
-              view.apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                this.player = player
-              }
-            },
-            update = { view ->
-              if (view.player !== player) {
-                view.player = player
-              }
-            },
-            modifier = Modifier.fillMaxSize(),
-          )
+          val ytId = item.video.youtubeVideoId
+          if (
+            playbackState.engineMode != PlaybackEngineMode.EXOPLAYER &&
+              ytId != null &&
+              playbackState.activeYoutubeVideoId == ytId
+          ) {
+            YouTubeWebPlayer(
+              videoId = ytId,
+              engineMode = playbackState.engineMode,
+              backgroundPlayEnabled = backgroundPlayEnabled,
+              playerManager = playerManager,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            AndroidView(
+              factory = { ctx ->
+                val view =
+                  LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
+                    as PlayerView
+                view.apply {
+                  useController = false
+                  resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                  this.player = player
+                }
+              },
+              update = { view ->
+                if (view.player !== player) {
+                  view.player = player
+                }
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
         }
 
         // Top & Bottom Scrims
@@ -329,12 +350,21 @@ fun ShortsScreen(
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
           ) {
-            Image(
-              painter = painterResource(id = item.video.fallbackThumbRes),
-              contentDescription = "Original sound",
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
+            if (thumb != null) {
+              AsyncImage(
+                model = thumb,
+                contentDescription = "Original sound",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              Image(
+                painter = painterResource(id = item.video.fallbackThumbRes),
+                contentDescription = "Original sound",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
           }
         }
 
