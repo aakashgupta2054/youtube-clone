@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">StreamTube</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="nav_create">Create</string>
+    <string name="nav_subscriptions">Subscriptions</string>
+    <string name="nav_you">You</string>
+    <string name="search_placeholder">Search StreamTube</string>
+    <string name="cd_cast">Cast to device</string>
+    <string name="cd_notifications">Notifications</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_minimize_player">Minimize player</string>
+    <string name="cd_fullscreen">Toggle fullscreen</string>
+    <string name="cd_captions">Toggle captions</string>
+    <string name="cd_settings">Playback settings</string>
+    <string name="cd_voice_search">Voice search</string>
+    <string name="subscribe">Subscribe</string>
+    <string name="subscribed">Subscribed</string>
+    <string name="comments">Comments</string>
+    <string name="add_comment_hint">Add a comment...</string>
+    <string name="up_next">Up next</string>
+    <string name="watch_history">History</string>
+    <string name="playlists">Playlists</string>
+    <string name="watch_later">Watch later</string>
+    <string name="liked_videos">Liked videos</string>
+    <string name="create_title">Create</string>
+    <string name="no_results_title">No videos found</string>
+    <string name="no_results_subtitle">Try searching with different keywords or explore trending categories.</string>
+</resources>

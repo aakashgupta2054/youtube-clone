@@ -1,0 +1,6 @@
+{
+  "name": "StreamTube",
+  "description": "Modern video streaming app featuring a dynamic home feed, vertical Shorts player, Media3 ExoPlayer watch view with collapsible miniplayer, subscriptions, comments, and library management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

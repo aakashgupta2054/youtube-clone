@@ -1,0 +1,458 @@
+package com.example.data
+
+import com.example.R
+import com.example.model.CaptionLine
+import com.example.model.Channel
+import com.example.model.CommentItem
+import com.example.model.NotificationItem
+import com.example.model.VideoChapter
+import com.example.model.VideoItem
+
+object SampleCatalog {
+  val categories =
+    listOf(
+      "All",
+      "New to you",
+      "Tech",
+      "Gaming",
+      "Music",
+      "Travel",
+      "Live",
+      "Coding",
+      "Cinema",
+      "Podcasts",
+    )
+
+  val subscriptionFilters = listOf("All", "Today", "Videos", "Shorts", "Live", "Unwatched")
+
+  val userChannel =
+    Channel(
+      id = "ch_you",
+      name = "Aarav Studio",
+      handle = "@aaravstudio",
+      subscriberCountText = "1.42K subscribers",
+      avatarColorHex = 0xFFFF0033,
+      avatarInitials = "AS",
+      isVerified = true,
+      description = "Your personal channel on StreamTube. Share videos, Shorts, and creative moments.",
+    )
+
+  val channels =
+    listOf(
+      Channel(
+        id = "ch_mkbhd",
+        name = "CircuitLab",
+        handle = "@circuitlab",
+        subscriberCountText = "19.4M subscribers",
+        avatarColorHex = 0xFFE53935,
+        avatarInitials = "CL",
+        description = "Deep dives into flagship smartphones, OLED displays, and studio desk setups.",
+      ),
+      Channel(
+        id = "ch_tokyo",
+        name = "Nomad Lens",
+        handle = "@nomadlens",
+        subscriberCountText = "3.8M subscribers",
+        avatarColorHex = 0xFF1E88E5,
+        avatarInitials = "NL",
+        description = "Night-walk cinema, street photography, and 4K travel films across Asia.",
+      ),
+      Channel(
+        id = "ch_gaming",
+        name = "PixelForge",
+        handle = "@pixelforge",
+        subscriberCountText = "8.2M subscribers",
+        avatarColorHex = 0xFF8E24AA,
+        avatarInitials = "PF",
+        description = "Next-gen Unreal Engine 5 showcases, boss guides, and sci-fi gameplay.",
+      ),
+      Channel(
+        id = "ch_music",
+        name = "Sunset Synth",
+        handle = "@sunsetsynth",
+        subscriberCountText = "5.1M subscribers",
+        avatarColorHex = 0xFFFB8C00,
+        avatarInitials = "SS",
+        description = "24/7 rooftop lo-fi beats, analog synth jams, and late-night focus sessions.",
+      ),
+      Channel(
+        id = "ch_code",
+        name = "Compose Craft",
+        handle = "@composecraft",
+        subscriberCountText = "920K subscribers",
+        avatarColorHex = 0xFF00897B,
+        avatarInitials = "CC",
+        description = "Modern Kotlin, Jetpack Compose animations, and Android Media3 tutorials.",
+      ),
+      Channel(
+        id = "ch_cinema",
+        name = "Blender Open Movie",
+        handle = "@blenderstudio",
+        subscriberCountText = "2.7M subscribers",
+        avatarColorHex = 0xFF3949AB,
+        avatarInitials = "BO",
+        description = "Open-source animated short films, VFX breakdowns, and director commentary.",
+      ),
+      userChannel,
+    )
+
+  val initialSubscribedIds = listOf("ch_mkbhd", "ch_tokyo", "ch_music")
+
+  val videos =
+    listOf(
+      VideoItem(
+        id = "v_tech_1",
+        title = "2026 Ultimate Desk Setup Tour — Ultrawide OLED & Minimalist Studio",
+        channelId = "ch_mkbhd",
+        category = "Tech",
+        viewsText = "1.8M views",
+        publishedAgo = "3 hours ago",
+        durationText = "14:22",
+        durationSec = 596,
+        fallbackThumbRes = R.drawable.img_thumb_tech_1796290841528,
+        fallbackRawRes = R.raw.sample_tech,
+        accentColorHex = 0xFFFF6D00,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        description =
+          "Inside our completely redesigned 2026 creator studio. Featuring a 49-inch QD-OLED monitor, custom walnut mechanical keyboard, and smart bias lighting.",
+        baseLikes = 84200,
+        chapters =
+          listOf(
+            VideoChapter("Studio overview", "0:00", 0L),
+            VideoChapter("Ultrawide OLED display", "0:04", 4_000L),
+            VideoChapter("Desk cable management", "0:09", 9_000L),
+          ),
+        captions =
+          listOf(
+            CaptionLine(0L, 4500L, "Welcome back to the new 2026 minimalist studio tour."),
+            CaptionLine(4500L, 9500L, "This year we switched to an ultrawide OLED with warm-cyan bias lighting."),
+            CaptionLine(9500L, 16000L, "Everything on this desk runs off a single Thunderbolt 5 dock."),
+          ),
+      ),
+      VideoItem(
+        id = "v_travel_1",
+        title = "Midnight in Shinjuku: Walking Neon Alleys After Rain (4K HDR)",
+        channelId = "ch_tokyo",
+        category = "Travel",
+        viewsText = "942K views",
+        publishedAgo = "1 day ago",
+        durationText = "22:15",
+        durationSec = 653,
+        fallbackThumbRes = R.drawable.img_thumb_travel_1796290842567,
+        fallbackRawRes = R.raw.sample_travel,
+        accentColorHex = 0xFF00B0FF,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        description =
+          "Put on headphones and walk through Tokyo's glowing side streets right after a summer downpour. Recorded in 4K 60fps with binaural street audio.",
+        baseLikes = 53100,
+        chapters =
+          listOf(
+            VideoChapter("Shinjuku Station West", "0:00", 0L),
+            VideoChapter("Omoide Yokocho lanterns", "0:05", 5_000L),
+            VideoChapter("Rain reflections alley", "0:10", 10_000L),
+          ),
+        captions =
+          listOf(
+            CaptionLine(0L, 5000L, "[Ambient rain and distant train chime]"),
+            CaptionLine(5000L, 11000L, "Notice how the neon signage reflects across the wet cobblestones."),
+          ),
+      ),
+      VideoItem(
+        id = "v_gaming_1",
+        title = "Citadel of Stars — Next-Gen Sci-Fi Boss Fight & World Showcase",
+        channelId = "ch_gaming",
+        category = "Gaming",
+        viewsText = "3.1M views",
+        publishedAgo = "6 hours ago",
+        durationText = "18:40",
+        durationSec = 612,
+        fallbackThumbRes = R.drawable.img_thumb_gaming_1796290842561,
+        fallbackRawRes = R.raw.sample_gaming,
+        accentColorHex = 0xFFD500F9,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+        description =
+          "Exploring the floating orbital citadel in full ray-traced glory. Includes full combat breakdown, build loadout, and zero-damage boss run.",
+        baseLikes = 142000,
+        chapters =
+          listOf(
+            VideoChapter("Orbital cliff arrival", "0:00", 0L),
+            VideoChapter("Citadel bridge infiltration", "0:20", 20_000L),
+            VideoChapter("Core guardian phase 2", "0:45", 45_000L),
+          ),
+        captions =
+          listOf(
+            CaptionLine(0L, 6000L, "Approaching the Outer Rim Citadel in full 4K ray-tracing."),
+            CaptionLine(6000L, 14000L, "Watch the energy shield pulse before dodging to the left."),
+          ),
+      ),
+      VideoItem(
+        id = "v_music_1",
+        title = "Rooftop Sunset Lo-Fi Radio — Warm Analog Synth Beats to Code & Relax",
+        channelId = "ch_music",
+        category = "Music",
+        viewsText = "14K watching",
+        publishedAgo = "Live",
+        durationText = "LIVE",
+        durationSec = 596,
+        isLive = true,
+        fallbackThumbRes = R.drawable.img_thumb_music_1796290842323,
+        fallbackRawRes = R.raw.sample_music,
+        accentColorHex = 0xFFFF4081,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+        description =
+          "Live 24/7 rooftop session featuring warm tape-saturated synth pads, dusty Rhodes chords, and mellow drum grooves.",
+        baseLikes = 96400,
+        captions =
+          listOf(
+            CaptionLine(0L, 8000L, "♪ Soft analog synth chords over warm vinyl crackle ♪"),
+          ),
+      ),
+      VideoItem(
+        id = "v_code_1",
+        title = "Building Smooth Collapsible Miniplayers in Jetpack Compose & Media3",
+        channelId = "ch_code",
+        category = "Coding",
+        viewsText = "215K views",
+        publishedAgo = "2 days ago",
+        durationText = "27:05",
+        durationSec = 653,
+        fallbackThumbRes = R.drawable.img_thumb_tech_1796290841528,
+        fallbackRawRes = R.raw.sample_tech,
+        accentColorHex = 0xFF00BFA5,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+        description =
+          "Step-by-step architecture guide for building a real-time video streaming UI with Jetpack Compose, ExoPlayer, and Material 3 motion.",
+        baseLikes = 14800,
+      ),
+      VideoItem(
+        id = "v_cinema_1",
+        title = "Sintel — Award-Winning Open Source Animated Film (Remastered)",
+        channelId = "ch_cinema",
+        category = "Cinema",
+        viewsText = "12.4M views",
+        publishedAgo = "3 weeks ago",
+        durationText = "14:48",
+        durationSec = 888,
+        fallbackThumbRes = R.drawable.img_thumb_gaming_1796290842561,
+        fallbackRawRes = R.raw.sample_gaming,
+        accentColorHex = 0xFF536DFE,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+        description =
+          "An epic fantasy short film following a lone traveler searching for a baby dragon she befriended.",
+        baseLikes = 421000,
+      ),
+      VideoItem(
+        id = "v_podcast_1",
+        title = "The Future of Mobile AI & Spatial Video — Deep Dive Episode #84",
+        channelId = "ch_mkbhd",
+        category = "Podcasts",
+        viewsText = "480K views",
+        publishedAgo = "4 days ago",
+        durationText = "54:12",
+        durationSec = 420,
+        fallbackThumbRes = R.drawable.img_thumb_music_1796290842323,
+        fallbackRawRes = R.raw.sample_music,
+        accentColorHex = 0xFFFF9100,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+        description =
+          "Unpacking on-device neural silicon, 120Hz LTPO displays, and why battery density changed everything.",
+        baseLikes = 23500,
+      ),
+      VideoItem(
+        id = "v_travel_2",
+        title = "Mountain Dirt Trails & Coastal Roads — Full Scenic Drive",
+        channelId = "ch_tokyo",
+        category = "New to you",
+        viewsText = "610K views",
+        publishedAgo = "5 days ago",
+        durationText = "11:34",
+        durationSec = 490,
+        fallbackThumbRes = R.drawable.img_thumb_travel_1796290842567,
+        fallbackRawRes = R.raw.sample_travel,
+        accentColorHex = 0xFF2979FF,
+        videoUrl =
+          "https://storage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4",
+        description =
+          "Testing rugged camera rigs on dusty switchbacks and coastal highways at golden hour.",
+        baseLikes = 19200,
+      ),
+      // Shorts (vertical 9:16)
+      VideoItem(
+        id = "s_1",
+        title = "This 1-cable desk trick changes everything ⚡ #tech #setup",
+        channelId = "ch_mkbhd",
+        category = "Tech",
+        viewsText = "4.2M views",
+        publishedAgo = "5 hours ago",
+        durationText = "0:15",
+        durationSec = 15,
+        isShort = true,
+        fallbackThumbRes = R.drawable.img_thumb_tech_1796290841528,
+        fallbackRawRes = R.raw.sample_tech,
+        accentColorHex = 0xFFFF5252,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+        description = "Cleanest hidden magnetic cable channel under the desk! #desksetup #tech",
+        baseLikes = 285000,
+      ),
+      VideoItem(
+        id = "s_2",
+        title = "Rainy Tokyo Ramen Alley at 2 AM 🍜✨ #tokyo #travel",
+        channelId = "ch_tokyo",
+        category = "Travel",
+        viewsText = "2.9M views",
+        publishedAgo = "1 day ago",
+        durationText = "0:15",
+        durationSec = 15,
+        isShort = true,
+        fallbackThumbRes = R.drawable.img_thumb_travel_1796290842567,
+        fallbackRawRes = R.raw.sample_travel,
+        accentColorHex = 0xFF40C4FF,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+        description = "Nothing beats late-night neon reflections in Shinjuku. #japan #nightwalk",
+        baseLikes = 194000,
+      ),
+      VideoItem(
+        id = "s_3",
+        title = "Impossible zero-hit parrying in Citadel of Stars! 🎮 #gaming",
+        channelId = "ch_gaming",
+        category = "Gaming",
+        viewsText = "6.7M views",
+        publishedAgo = "12 hours ago",
+        durationText = "0:15",
+        durationSec = 15,
+        isShort = true,
+        fallbackThumbRes = R.drawable.img_thumb_gaming_1796290842561,
+        fallbackRawRes = R.raw.sample_gaming,
+        accentColorHex = 0xFFE040FB,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        description = "Wait for the final frame parry! #gaming #scifi",
+        baseLikes = 510000,
+      ),
+      VideoItem(
+        id = "s_4",
+        title = "30-second sunset rooftop synth beat 🎹🌆 #lofi #music",
+        channelId = "ch_music",
+        category = "Music",
+        viewsText = "1.5M views",
+        publishedAgo = "2 days ago",
+        durationText = "0:15",
+        durationSec = 15,
+        isShort = true,
+        fallbackThumbRes = R.drawable.img_thumb_music_1796290842323,
+        fallbackRawRes = R.raw.sample_music,
+        accentColorHex = 0xFFFFAB40,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        description = "Layering Juno chords over a crispy sunset beat. #synth #lofi",
+        baseLikes = 128000,
+      ),
+      VideoItem(
+        id = "s_5",
+        title = "Compose Spring Physics in 20 Lines of Kotlin 🚀 #androiddev",
+        channelId = "ch_code",
+        category = "Coding",
+        viewsText = "780K views",
+        publishedAgo = "3 days ago",
+        durationText = "0:15",
+        durationSec = 15,
+        isShort = true,
+        fallbackThumbRes = R.drawable.img_thumb_tech_1796290841528,
+        fallbackRawRes = R.raw.sample_tech,
+        accentColorHex = 0xFF1DE9B6,
+        videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+        description = "Stop using linear easing! Use Spring.DampingRatioMediumBouncy. #kotlin",
+        baseLikes = 64000,
+      ),
+    )
+
+  val initialComments =
+    listOf(
+      CommentItem(
+        id = "c1",
+        videoId = "v_tech_1",
+        authorName = "@dev_kiran",
+        authorInitials = "DK",
+        authorColorHex = 0xFF00ACC1,
+        text = "That warm-orange + cyan contrast behind the curved OLED looks straight out of a sci-fi film!",
+        timeAgo = "2 hours ago",
+        likesCount = 1420,
+        repliesCount = 18,
+        isPinned = true,
+      ),
+      CommentItem(
+        id = "c2",
+        videoId = "v_tech_1",
+        authorName = "@priya_builds",
+        authorInitials = "PB",
+        authorColorHex = 0xFFAB47BC,
+        text = "Finally someone explained clean single-cable routing without hiding everything behind the wall.",
+        timeAgo = "1 hour ago",
+        likesCount = 389,
+        repliesCount = 4,
+      ),
+      CommentItem(
+        id = "c3",
+        videoId = "v_travel_1",
+        authorName = "@wander_kenji",
+        authorInitials = "WK",
+        authorColorHex = 0xFF43A047,
+        text = "The binaural rain audio feels so relaxing. Instant stress relief after work.",
+        timeAgo = "18 hours ago",
+        likesCount = 812,
+        repliesCount = 9,
+        isPinned = true,
+      ),
+      CommentItem(
+        id = "c4",
+        videoId = "v_gaming_1",
+        authorName = "@nova_raider",
+        authorInitials = "NR",
+        authorColorHex = 0xFFF4511E,
+        text = "Phase 2 lighting effects on the citadel spires are unreal. Great guide!",
+        timeAgo = "4 hours ago",
+        likesCount = 954,
+        repliesCount = 12,
+      ),
+      CommentItem(
+        id = "c5",
+        videoId = "v_music_1",
+        authorName = "@nightowl_coder",
+        authorInitials = "NC",
+        authorColorHex = 0xFF3949AB,
+        text = "Listening while shipping a Jetpack Compose app at 1 AM. Best vibes on the internet.",
+        timeAgo = "45 minutes ago",
+        likesCount = 615,
+        repliesCount = 7,
+      ),
+    )
+
+  val notifications =
+    listOf(
+      NotificationItem(
+        id = "n1",
+        channelName = "CircuitLab",
+        avatarInitials = "CL",
+        avatarColorHex = 0xFFE53935,
+        title = "uploaded: 2026 Ultimate Desk Setup Tour — Ultrawide OLED & Minimalist Studio",
+        timeAgo = "3 hours ago",
+        videoId = "v_tech_1",
+      ),
+      NotificationItem(
+        id = "n2",
+        channelName = "Sunset Synth",
+        avatarInitials = "SS",
+        avatarColorHex = 0xFFFB8C00,
+        title = "is live: Rooftop Sunset Lo-Fi Radio — Warm Analog Synth Beats",
+        timeAgo = "Live now",
+        videoId = "v_music_1",
+      ),
+      NotificationItem(
+        id = "n3",
+        channelName = "Nomad Lens",
+        avatarInitials = "NL",
+        avatarColorHex = 0xFF1E88E5,
+        title = "uploaded: Midnight in Shinjuku: Walking Neon Alleys After Rain (4K HDR)",
+        timeAgo = "1 day ago",
+        videoId = "v_travel_1",
+      ),
+    )
+}
