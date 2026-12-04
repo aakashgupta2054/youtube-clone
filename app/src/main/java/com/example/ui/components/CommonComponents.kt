@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
@@ -56,6 +58,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import coil.request.ImageRequest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +84,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Channel
 import com.example.model.MainTab
+import com.example.model.VideoItem
 import com.example.model.VideoUiState
 import com.example.ui.theme.LiveRed
 import com.example.ui.theme.StreamRed
@@ -378,8 +386,66 @@ fun CategoryChipsRow(
 }
 
 @Composable
+fun VideoThumbnailImage(
+  video: VideoItem,
+  contentDescription: String?,
+  contentScale: ContentScale = ContentScale.Crop,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val primaryUrl =
+    remember(video.id, video.thumbnailUrl, video.youtubeVideoId, video.userMediaUri) {
+      video.thumbnailUrl?.takeIf { it.isNotBlank() }
+        ?: video.youtubeVideoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+        ?: video.userMediaUri?.takeIf { it.isNotBlank() }
+    }
+  val secondaryUrl =
+    remember(video.youtubeVideoId) {
+      video.youtubeVideoId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+    }
+  var activeUrl by remember(video.id, primaryUrl) { mutableStateOf(primaryUrl) }
+
+  Box(
+    modifier =
+      modifier.background(
+        Brush.linearGradient(
+          colors = listOf(Color(0xFF18181B), Color(0xFF101012)),
+        )
+      ),
+  ) {
+    if (activeUrl != null) {
+      AsyncImage(
+        model =
+          remember(activeUrl) {
+            ImageRequest.Builder(context)
+              .data(activeUrl)
+              .crossfade(true)
+              .build()
+          },
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        onError = {
+          if (secondaryUrl != null && activeUrl != secondaryUrl) {
+            activeUrl = secondaryUrl
+          }
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else if (video.youtubeVideoId == null && !video.isUserCreated) {
+      Image(
+        painter = painterResource(id = video.fallbackThumbRes),
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+  }
+}
+
+@Composable
 fun VideoThumbnailBox(
   videoState: VideoUiState,
+  roundedCorners: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val video = videoState.video
@@ -388,26 +454,15 @@ fun VideoThumbnailBox(
       modifier
         .fillMaxWidth()
         .aspectRatio(16f / 9f)
+        .then(if (roundedCorners) Modifier.clip(RoundedCornerShape(12.dp)) else Modifier)
         .background(Color(0xFF141414)),
   ) {
-    val remoteOrLocalThumb = video.thumbnailUrl ?: video.userMediaUri
-    if (remoteOrLocalThumb != null) {
-      AsyncImage(
-        model = remoteOrLocalThumb,
-        contentDescription = video.title,
-        placeholder = painterResource(id = video.fallbackThumbRes),
-        error = painterResource(id = video.fallbackThumbRes),
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
-      )
-    } else {
-      Image(
-        painter = painterResource(id = video.fallbackThumbRes),
-        contentDescription = video.title,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
-      )
-    }
+    VideoThumbnailImage(
+      video = video,
+      contentDescription = video.title,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.fillMaxSize(),
+    )
 
     // Subtle edge gradient for crisp badge legibility
     Box(
@@ -471,6 +526,7 @@ fun VideoFeedCard(
   onVideoClick: () -> Unit,
   onChannelClick: () -> Unit,
   onMoreClick: () -> Unit,
+  roundedCorners: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val video = videoState.video
@@ -479,11 +535,12 @@ fun VideoFeedCard(
     modifier =
       modifier
         .fillMaxWidth()
+        .clip(RoundedCornerShape(if (roundedCorners) 12.dp else 0.dp))
         .clickable(onClick = onVideoClick)
         .padding(bottom = 18.dp)
         .testTag("video_card_${video.id}"),
   ) {
-    VideoThumbnailBox(videoState = videoState)
+    VideoThumbnailBox(videoState = videoState, roundedCorners = roundedCorners)
 
     Row(
       modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 12.dp),
@@ -573,24 +630,12 @@ fun ShortsShelfSection(
               .clickable { onShortClick(item) }
               .testTag("short_shelf_card_${item.video.id}"),
         ) {
-          val shortThumb = item.video.thumbnailUrl ?: item.video.userMediaUri
-          if (shortThumb != null) {
-            AsyncImage(
-              model = shortThumb,
-              contentDescription = item.video.title,
-              placeholder = painterResource(id = item.video.fallbackThumbRes),
-              error = painterResource(id = item.video.fallbackThumbRes),
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            Image(
-              painter = painterResource(id = item.video.fallbackThumbRes),
-              contentDescription = item.video.title,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          }
+          VideoThumbnailImage(
+            video = item.video,
+            contentDescription = item.video.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
 
           Box(
             modifier =
@@ -790,7 +835,12 @@ fun StreamTubeNavigationRail(
     NavigationRail(
       containerColor = bgColor,
       contentColor = fgColor,
-      modifier = Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding(),
+      modifier =
+        Modifier
+          .fillMaxHeight()
+          .statusBarsPadding()
+          .navigationBarsPadding()
+          .verticalScroll(rememberScrollState()),
       header = {
         Spacer(modifier = Modifier.height(8.dp))
         FloatingActionButton(

@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.WatchLater
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -107,6 +110,7 @@ import com.example.player.PlaybackState
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.VideoFeedCard
+import com.example.ui.components.VideoThumbnailImage
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.formatMillis
 import com.example.ui.theme.StreamRed
@@ -121,10 +125,12 @@ fun ExpandedWatchPlayerScreen(
   playbackState: PlaybackState,
   playerSurface: @Composable (Modifier) -> Unit,
   isFullscreen: Boolean,
+  isFillViewport: Boolean = false,
   captionsEnabled: Boolean,
   autoplayEnabled: Boolean,
   onMinimize: () -> Unit,
   onToggleFullscreen: () -> Unit,
+  onSetFillViewport: (Boolean) -> Unit = {},
   onTogglePlayPause: () -> Unit,
   onSeekTo: (Long) -> Unit,
   onSeekBy: (Long) -> Unit,
@@ -191,6 +197,18 @@ fun ExpandedWatchPlayerScreen(
           boxModifier
             .background(Color.Black)
             .then(
+              if (isFullscreen) {
+                Modifier.pointerInput(video.id) {
+                  detectTransformGestures { _, _, zoom, _ ->
+                    if (zoom > 1.12f) onSetFillViewport(true)
+                    else if (zoom < 0.88f) onSetFillViewport(false)
+                  }
+                }
+              } else {
+                Modifier
+              }
+            )
+            .then(
               if (!isMobileWebMode) {
                 Modifier.pointerInput(video.id) {
                   detectTapGestures(
@@ -211,29 +229,31 @@ fun ExpandedWatchPlayerScreen(
               }
             ),
       ) {
-      // Thumbnail shown seamlessly until first video frame renders
+      playerSurface(Modifier.fillMaxSize())
+
+      // Exact video thumbnail stays cleanly on top until first real video frame renders
       if (!playbackState.hasRenderedFirstFrame) {
-        val watchThumb = video.thumbnailUrl ?: video.userMediaUri
-        if (watchThumb != null) {
-          AsyncImage(
-            model = watchThumb,
+        Box(modifier = Modifier.fillMaxSize()) {
+          VideoThumbnailImage(
+            video = video,
             contentDescription = video.title,
-            placeholder = painterResource(id = video.fallbackThumbRes),
-            error = painterResource(id = video.fallbackThumbRes),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            contentScale = if (isFillViewport) ContentScale.Crop else ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().background(Color.Black),
           )
-        } else {
-          Image(
-            painter = painterResource(id = video.fallbackThumbRes),
-            contentDescription = video.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
+          Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (playbackState.isBuffering) {
+              CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(34.dp),
+              )
+            }
+          }
         }
       }
-
-      playerSurface(Modifier.fillMaxSize())
 
       // Closed Captions overlay
       if (captionsEnabled) {
@@ -316,22 +336,46 @@ fun ExpandedWatchPlayerScreen(
               tint = Color.White,
             )
           }
-          IconButton(
-            onClick = onToggleFullscreen,
-            modifier =
-              Modifier
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.55f))
-                .size(36.dp)
-                .testTag("player_fullscreen_button"),
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector =
-                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-              contentDescription = stringResource(R.string.cd_fullscreen),
-              tint = Color.White,
-              modifier = Modifier.size(20.dp),
-            )
+            if (isFullscreen) {
+              IconButton(
+                onClick = { onSetFillViewport(!isFillViewport) },
+                modifier =
+                  Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .size(36.dp)
+                    .testTag("player_zoom_toggle"),
+              ) {
+                Icon(
+                  imageVector =
+                    if (isFillViewport) Icons.Default.FitScreen else Icons.Default.ZoomOutMap,
+                  contentDescription = if (isFillViewport) "Fit video" else "Zoom to fill",
+                  tint = Color.White,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            IconButton(
+              onClick = onToggleFullscreen,
+              modifier =
+                Modifier
+                  .clip(CircleShape)
+                  .background(Color.Black.copy(alpha = 0.55f))
+                  .size(36.dp)
+                  .testTag("player_fullscreen_button"),
+            ) {
+              Icon(
+                imageVector =
+                  if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = stringResource(R.string.cd_fullscreen),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
+            }
           }
         }
       }
@@ -489,17 +533,33 @@ fun ExpandedWatchPlayerScreen(
                 color = if (video.isLive) StreamRed else Color.White,
                 style = MaterialTheme.typography.labelMedium,
               )
-              IconButton(
-                onClick = onToggleFullscreen,
-                modifier = Modifier.size(36.dp).testTag("player_fullscreen_button"),
-              ) {
-                Icon(
-                  imageVector =
-                    if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                  contentDescription = stringResource(R.string.cd_fullscreen),
-                  tint = Color.White,
-                  modifier = Modifier.size(22.dp),
-                )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isFullscreen) {
+                  IconButton(
+                    onClick = { onSetFillViewport(!isFillViewport) },
+                    modifier = Modifier.size(36.dp).testTag("player_zoom_toggle"),
+                  ) {
+                    Icon(
+                      imageVector =
+                        if (isFillViewport) Icons.Default.FitScreen else Icons.Default.ZoomOutMap,
+                      contentDescription = if (isFillViewport) "Fit video" else "Zoom to fill",
+                      tint = Color.White,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = onToggleFullscreen,
+                  modifier = Modifier.size(36.dp).testTag("player_fullscreen_button"),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = stringResource(R.string.cd_fullscreen),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
               }
             }
 
@@ -572,7 +632,7 @@ fun ExpandedWatchPlayerScreen(
             ) {
               ChannelAvatar(channel = channel, size = 38.dp)
               Spacer(modifier = Modifier.width(10.dp))
-              Column {
+              Column(modifier = Modifier.weight(1f)) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -581,6 +641,9 @@ fun ExpandedWatchPlayerScreen(
                     text = channel.name,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                   )
                   if (channel.isVerified) VerifiedBadge()
                 }
@@ -945,26 +1008,16 @@ fun MiniPlayerBar(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Box(modifier = Modifier.width(106.dp).fillMaxHeight()) {
-          val miniThumb = video.thumbnailUrl ?: video.userMediaUri
-          if (miniThumb != null) {
-            AsyncImage(
-              model = miniThumb,
-              contentDescription = video.title,
-              placeholder = painterResource(id = video.fallbackThumbRes),
-              error = painterResource(id = video.fallbackThumbRes),
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            Image(
-              painter = painterResource(id = video.fallbackThumbRes),
+          // Keep persistent WebView/PlayerView mounted inside miniplayer box so audio never stops
+          playerSurface?.invoke(Modifier.fillMaxSize())
+          if (!playbackState.hasRenderedFirstFrame) {
+            VideoThumbnailImage(
+              video = video,
               contentDescription = video.title,
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
             )
           }
-          // Keep persistent WebView/PlayerView mounted inside miniplayer box so audio never stops
-          playerSurface?.invoke(Modifier.fillMaxSize())
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

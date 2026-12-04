@@ -83,9 +83,17 @@ data class StreamTubeUiState(
     get() = allVideos.firstOrNull { it.video.id == activeVideoId }
 
   val upNextVideos: List<VideoUiState>
-    get() =
-      if (relatedVideos.isNotEmpty()) relatedVideos.filter { it.video.id != activeVideoId }
-      else allVideos.filter { !it.video.isShort && it.video.id != activeVideoId }
+    get() {
+      val rel = relatedVideos.filter { !it.video.isShort && it.video.id != activeVideoId }
+      if (rel.isNotEmpty()) return rel
+      val nonShorts = allVideos.filter { !it.video.isShort }
+      val idx = nonShorts.indexOfFirst { it.video.id == activeVideoId }
+      return if (idx in 0 until nonShorts.lastIndex) {
+        nonShorts.subList(idx + 1, nonShorts.size) + nonShorts.subList(0, idx)
+      } else {
+        nonShorts.filter { it.video.id != activeVideoId }
+      }
+    }
 
   val unreadNotificationCount: Int
     get() = notifications.count { it.isUnread }
@@ -195,6 +203,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   private var suggestionsJob: Job? = null
   private var watchDetailsJob: Job? = null
   private var channelLoadJob: Job? = null
+  private val recentlyPlayedIds = mutableListOf<String>()
 
   init {
     seedDefaultSubscriptionsIfNeeded()
@@ -203,7 +212,10 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     playerManager.onVideoEndedCallback = {
       val state = uiState.value
       if (state.autoplayEnabled && state.playerDisplayMode != PlayerDisplayMode.HIDDEN) {
-        state.upNextVideos.firstOrNull()?.let { openVideo(it.video.id) }
+        val next =
+          state.upNextVideos.firstOrNull { !recentlyPlayedIds.contains(it.video.id) }
+            ?: state.upNextVideos.firstOrNull()
+        next?.let { openVideo(it.video.id) }
       }
     }
   }
@@ -884,6 +896,13 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       return
     }
 
+    recentlyPlayedIds.remove(videoId)
+    recentlyPlayedIds.add(videoId)
+    if (recentlyPlayedIds.size > 25) {
+      recentlyPlayedIds.removeAt(0)
+    }
+    remoteState.update { it.copy(relatedVideos = emptyList()) }
+
     playerUiState.update {
       it.copy(
         activeVideoId = videoId,
@@ -898,7 +917,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       youtubeVideoId = target.video.youtubeVideoId,
       title = target.video.title,
       artist = target.channel.name,
-      artworkThumbRes = target.video.fallbackThumbRes,
+      artworkThumbRes = if (target.video.youtubeVideoId != null) null else target.video.fallbackThumbRes,
       loop = false,
     )
     cacheVideoAndChannel(target)
@@ -924,7 +943,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       youtubeVideoId = target.video.youtubeVideoId,
       title = target.video.title,
       artist = target.channel.name,
-      artworkThumbRes = target.video.fallbackThumbRes,
+      artworkThumbRes = if (target.video.youtubeVideoId != null) null else target.video.fallbackThumbRes,
       loop = true,
     )
     cacheVideoAndChannel(target)

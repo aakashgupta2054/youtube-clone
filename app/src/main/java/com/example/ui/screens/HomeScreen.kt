@@ -161,6 +161,7 @@ fun HomeScreen(
             onVideoClick = { onVideoClick(video) },
             onChannelClick = { onChannelClick(video.channel.id) },
             onMoreClick = { onMoreClick(video) },
+            roundedCorners = true,
           )
         }
         if (shorts.isNotEmpty() && selectedCategory == "All") {
@@ -178,6 +179,7 @@ fun HomeScreen(
             onVideoClick = { onVideoClick(video) },
             onChannelClick = { onChannelClick(video.channel.id) },
             onMoreClick = { onMoreClick(video) },
+            roundedCorners = true,
           )
         }
         if (isLoadingMore) {

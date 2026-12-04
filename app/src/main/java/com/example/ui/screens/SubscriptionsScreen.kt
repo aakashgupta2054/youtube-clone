@@ -181,6 +181,7 @@ fun SubscriptionsScreen(
               onVideoClick = { onVideoClick(video) },
               onChannelClick = { onChannelClick(video.channel.id) },
               onMoreClick = { onMoreClick(video) },
+              roundedCorners = true,
             )
           }
         }

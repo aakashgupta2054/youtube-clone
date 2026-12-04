@@ -77,6 +77,7 @@ import com.example.model.VideoUiState
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.VideoFeedCard
+import com.example.ui.components.VideoThumbnailImage
 import com.example.ui.theme.StreamRed
 
 @Composable
@@ -215,32 +216,32 @@ fun YouScreen(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         item {
+          val wlVideo = watchLaterVideos.firstOrNull()?.video
           PlaylistSummaryCard(
             title = stringResource(R.string.watch_later),
             count = watchLaterVideos.size,
             icon = Icons.Default.WatchLater,
-            thumbUrl = watchLaterVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
-            thumbRes = watchLaterVideos.firstOrNull()?.video?.fallbackThumbRes,
+            previewVideo = wlVideo,
             onClick = { onOpenPlaylist(PlaylistCategory.WATCH_LATER) },
           )
         }
         item {
+          val likedVideo = likedVideos.firstOrNull()?.video
           PlaylistSummaryCard(
             title = stringResource(R.string.liked_videos),
             count = likedVideos.size,
             icon = Icons.Default.ThumbUp,
-            thumbUrl = likedVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
-            thumbRes = likedVideos.firstOrNull()?.video?.fallbackThumbRes,
+            previewVideo = likedVideo,
             onClick = { onOpenPlaylist(PlaylistCategory.LIKED_VIDEOS) },
           )
         }
         item {
+          val dlVideo = downloadedVideos.firstOrNull()?.video
           PlaylistSummaryCard(
             title = "Downloads",
             count = downloadedVideos.size,
             icon = Icons.Default.Download,
-            thumbUrl = downloadedVideos.firstOrNull()?.video?.let { it.thumbnailUrl ?: it.userMediaUri },
-            thumbRes = downloadedVideos.firstOrNull()?.video?.fallbackThumbRes,
+            previewVideo = dlVideo,
             onClick = { onOpenPlaylist(PlaylistCategory.DOWNLOADS) },
           )
         }
@@ -311,10 +312,16 @@ private fun QuickActionPill(
 private fun SectionHeaderRow(title: String, onViewAll: () -> Unit) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    horizontalArrangement = Arrangement.SpaceBetween,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(text = title, style = MaterialTheme.typography.titleLarge)
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleLarge,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
     OutlinedButton(
       onClick = onViewAll,
       shape = RoundedCornerShape(18.dp),
@@ -343,24 +350,13 @@ private fun CompactHistoryCard(videoState: VideoUiState, onClick: () -> Unit) {
           .aspectRatio(16f / 9f)
           .clip(RoundedCornerShape(10.dp)),
     ) {
-      val historyThumb = video.thumbnailUrl ?: video.userMediaUri
-      if (historyThumb != null) {
-        AsyncImage(
-          model = historyThumb,
-          contentDescription = video.title,
-          placeholder = painterResource(id = video.fallbackThumbRes),
-          error = painterResource(id = video.fallbackThumbRes),
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-      } else {
-        Image(
-          painter = painterResource(id = video.fallbackThumbRes),
-          contentDescription = video.title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
+      val historyThumbBoxModifier = Modifier.fillMaxSize()
+      VideoThumbnailImage(
+        video = video,
+        contentDescription = video.title,
+        contentScale = ContentScale.Crop,
+        modifier = historyThumbBoxModifier,
+      )
       Box(
         modifier =
           Modifier
@@ -392,8 +388,7 @@ private fun PlaylistSummaryCard(
   title: String,
   count: Int,
   icon: ImageVector,
-  thumbUrl: String?,
-  thumbRes: Int?,
+  previewVideo: com.example.model.VideoItem?,
   onClick: () -> Unit,
 ) {
   Column(
@@ -412,17 +407,9 @@ private fun PlaylistSummaryCard(
           .background(MaterialTheme.colorScheme.surfaceContainerHigh),
       contentAlignment = Alignment.Center,
     ) {
-      if (thumbUrl != null) {
-        AsyncImage(
-          model = thumbUrl,
-          contentDescription = title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))
-      } else if (thumbRes != null) {
-        Image(
-          painter = painterResource(id = thumbRes),
+      if (previewVideo != null) {
+        VideoThumbnailImage(
+          video = previewVideo,
           contentDescription = title,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
@@ -646,6 +633,7 @@ fun ChannelDetailScreen(
             onVideoClick = { onVideoClick(video) },
             onChannelClick = {},
             onMoreClick = { onMoreClick(video) },
+            roundedCorners = gridColumns > 1,
           )
         }
       }
@@ -683,8 +671,13 @@ fun PlaylistDetailScreen(
         )
       }
       Spacer(modifier = Modifier.width(6.dp))
-      Text(text = playlist.title, style = MaterialTheme.typography.titleLarge)
-      Spacer(modifier = Modifier.weight(1f))
+      Text(
+        text = playlist.title,
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
       if (videos.isNotEmpty()) {
         Surface(
           onClick = { onVideoClick(videos.first()) },
@@ -749,6 +742,7 @@ fun PlaylistDetailScreen(
               onVideoClick = { onVideoClick(video) },
               onChannelClick = { onChannelClick(video.channel.id) },
               onMoreClick = { onMoreClick(video) },
+              roundedCorners = gridColumns > 1,
             )
           }
         }

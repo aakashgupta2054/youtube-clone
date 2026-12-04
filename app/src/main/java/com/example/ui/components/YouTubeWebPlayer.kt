@@ -43,6 +43,7 @@ fun YouTubeWebPlayer(
   videoId: String,
   engineMode: PlaybackEngineMode,
   backgroundPlayEnabled: Boolean,
+  fillViewport: Boolean = false,
   playerManager: VideoPlayerManager,
   modifier: Modifier = Modifier,
 ) {
@@ -72,12 +73,12 @@ fun YouTubeWebPlayer(
             )
           cmd == "mute" ->
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.mute)ytPlayer.mute();else{var v=document.querySelector('video');if(v)v.muted=true;}",
+              "window.__stUserMuted=true;if(window.ytPlayer&&ytPlayer.mute)ytPlayer.mute();else{var v=document.querySelector('video');if(v)v.muted=true;}",
               null,
             )
           cmd == "unmute" ->
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.unMute)ytPlayer.unMute();else{var v=document.querySelector('video');if(v)v.muted=false;}",
+              "window.__stUserMuted=false;if(window.ytPlayer&&ytPlayer.unMute)ytPlayer.unMute();else{var v=document.querySelector('video');if(v)v.muted=false;}",
               null,
             )
           cmd.startsWith("seekTo:") -> {
@@ -90,7 +91,7 @@ fun YouTubeWebPlayer(
           cmd.startsWith("speed:") -> {
             val spd = cmd.removePrefix("speed:")
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.setPlaybackRate)ytPlayer.setPlaybackRate($spd);else{var v=document.querySelector('video');if(v)v.playbackRate=$spd;}",
+              "window.__stDesiredSpeed=$spd;if(window.ytPlayer&&ytPlayer.setPlaybackRate)ytPlayer.setPlaybackRate($spd);else{var v=document.querySelector('video');if(v)v.playbackRate=$spd;}",
               null,
             )
           }
@@ -112,21 +113,13 @@ fun YouTubeWebPlayer(
     val wv = webViewRef ?: return@LaunchedEffect
     wv.keepAliveInBackground = backgroundPlayEnabled
     if (backgroundPlayEnabled) {
-      wv.evaluateJavascript(
-        """
-        (function(){
-          try {
-            Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
-            Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
-            window.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
-            document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
-            window.addEventListener('pagehide', function(e){ e.stopImmediatePropagation(); }, true);
-          } catch(e){}
-        })();
-        """.trimIndent(),
-        null,
-      )
+      injectBackgroundKeepAliveJs(wv)
     }
+  }
+
+  LaunchedEffect(fillViewport, webViewRef) {
+    val wv = webViewRef ?: return@LaunchedEffect
+    injectPlayerFitCssJs(wv, fillViewport)
   }
 
   AndroidView(
@@ -156,7 +149,11 @@ fun YouTubeWebPlayer(
             ): Boolean {
               val url = request?.url?.toString().orEmpty()
               // Prevent external YouTube app deep links or login redirects from hijacking playback
-              if (url.startsWith("intent:") || url.startsWith("vnd.youtube:") || url.contains("accounts.google.com")) {
+              if (
+                url.startsWith("intent:") ||
+                  url.startsWith("vnd.youtube:") ||
+                  url.contains("accounts.google.com")
+              ) {
                 return true
               }
               return false
@@ -164,41 +161,13 @@ fun YouTubeWebPlayer(
 
             override fun onPageFinished(view: WebView?, url: String?) {
               super.onPageFinished(view, url)
+              val wv = view ?: return
               if (backgroundPlayEnabled) {
-                view?.evaluateJavascript(
-                  """
-                  try {
-                    Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
-                    Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
-                    window.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
-                    document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
-                  } catch(e){}
-                  """.trimIndent(),
-                  null,
-                )
+                injectBackgroundKeepAliveJs(wv)
               }
-              if (url?.contains("m.youtube.com/watch") == true) {
-                // Ensure video autoplays & hides sticky app/sign-in banners in mobile web fallback
-                view?.evaluateJavascript(
-                  """
-                  (function(){
-                    var style=document.createElement('style');
-                    style.innerHTML='ytm-mobile-topbar-renderer,.ytm-autonav-bar,ytm-app-banner,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer,tp-yt-paper-dialog,.upsell-dialog{display:none!important;}';
-                    document.head.appendChild(style);
-                    if(window.__stPoll) clearInterval(window.__stPoll);
-                    window.__stPoll=setInterval(function(){
-                      var v=document.querySelector('video');
-                      if(v){
-                        if(v.paused && !v.ended && !window.__stUserPaused){try{v.play();}catch(e){}}
-                        if(window.AndroidBridge){
-                          AndroidBridge.onStateUpdate(!v.paused, v.readyState<3, Math.floor((v.currentTime||0)*1000), Math.floor((v.duration||0)*1000));
-                        }
-                      }
-                    }, 600);
-                  })();
-                  """.trimIndent(),
-                  null,
-                )
+              injectPlayerFitCssJs(wv, fillViewport)
+              if (url?.contains("m.youtube.com/watch") == true || url?.contains("m.youtube.com/shorts") == true) {
+                injectMobileWatchControlLoopJs(wv)
               }
             }
           }
@@ -215,6 +184,11 @@ fun YouTubeWebPlayer(
               mainHandler.post {
                 playerManager.onWebPlayerStateUpdate(isPlaying, isBuffering, positionMs, durationMs)
               }
+            }
+
+            @JavascriptInterface
+            fun onFirstFrameRendered() {
+              mainHandler.post { playerManager.onWebFirstFrameRendered() }
             }
 
             @JavascriptInterface
@@ -238,10 +212,14 @@ fun YouTubeWebPlayer(
       val targetKey = "${engineMode.name}:$videoId"
       if (loadedKey != targetKey) {
         loadedKey = targetKey
+        webView.evaluateJavascript(
+          "window.__stEndedSent=false;window.__stFirstFrameSent=false;window.__stUserPaused=false;",
+          null,
+        )
         if (engineMode == PlaybackEngineMode.YOUTUBE_EMBED) {
           webView.loadDataWithBaseURL(
             "https://www.youtube.com",
-            buildEmbedHtml(videoId),
+            buildEmbedHtml(videoId, fillViewport),
             "text/html",
             "utf-8",
             "https://www.youtube.com",
@@ -255,8 +233,120 @@ fun YouTubeWebPlayer(
   )
 }
 
-private fun buildEmbedHtml(videoId: String): String {
+private fun injectBackgroundKeepAliveJs(webView: WebView) {
+  webView.evaluateJavascript(
+    """
+    (function(){
+      try {
+        Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
+        Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
+        window.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+        document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+        window.addEventListener('pagehide', function(e){ e.stopImmediatePropagation(); }, true);
+      } catch(e){}
+    })();
+    """.trimIndent(),
+    null,
+  )
+}
+
+private fun injectPlayerFitCssJs(webView: WebView, fillViewport: Boolean) {
+  val fitMode = if (fillViewport) "cover" else "contain"
+  webView.evaluateJavascript(
+    """
+    (function(){
+      var id='__st_player_fit_css';
+      var s=document.getElementById(id);
+      if(!s){
+        s=document.createElement('style');
+        s.id=id;
+        (document.head||document.documentElement).appendChild(s);
+      }
+      s.textContent=
+        'html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}'+
+        'ytm-mobile-topbar-renderer,#below,ytm-watch-next-secondary-results-renderer,ytm-item-section-renderer,.ytm-autonav-bar,ytm-autonav-bar,'+
+        'ytm-engagement-panel-section-list-renderer,ytm-app-banner,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer,tp-yt-paper-dialog,'+
+        '.upsell-dialog,.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-ad-image-overlay,ytm-promoted-sparkles-web-renderer,'+
+        'ytm-companion-ad-renderer,ytm-ad-slot-renderer,#player-ads,ytm-promoted-video-renderer,.ytp-autonav-endscreen-countdown-overlay,'+
+        '.ytp-ce-element,.ytp-pause-overlay,.ytp-chrome-top,.ytp-show-cards-title{display:none!important;}'+
+        '#player-container-id,.player-container,ytm-player,#movie_player,.html5-video-player{'+
+          'position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;'+
+          'width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;'+
+          'margin:0!important;padding:0!important;background:#000!important;z-index:999999!important;'+
+        '}'+
+        '.html5-video-container{position:absolute!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;}'+
+        'video.html5-main-video,video{position:absolute!important;top:0!important;left:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:$fitMode!important;transform:none!important;}';
+    })();
+    """.trimIndent(),
+    null,
+  )
+}
+
+private fun injectMobileWatchControlLoopJs(webView: WebView) {
+  webView.evaluateJavascript(
+    """
+    (function(){
+      if(window.__stPoll) clearInterval(window.__stPoll);
+      window.__stEndedSent=false;
+      window.__stFirstFrameSent=false;
+      window.__stPoll=setInterval(function(){
+        var skipSelectors='.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,button[id^="skip-button"],.ytp-ad-skip-button-container button,.ytp-ad-overlay-close-button';
+        var skipBtns=document.querySelectorAll(skipSelectors);
+        for(var i=0;i<skipBtns.length;i++){
+          try{ skipBtns[i].click(); }catch(e){}
+        }
+        var p=document.querySelector('#movie_player,.html5-video-player');
+        var isAd=!!(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));
+        var v=document.querySelector('video');
+        if(!v) return;
+        if(isAd){
+          if(!v.muted){ window.__stAdMuted=true; v.muted=true; }
+          if(isFinite(v.duration)&&v.duration>0){
+            try{
+              v.playbackRate=16;
+              if(v.currentTime<v.duration-0.15){
+                v.currentTime=Math.max(v.currentTime, v.duration-0.1);
+              }
+            }catch(e){}
+          }
+          return;
+        }
+        if(window.__stAdMuted && !window.__stUserMuted){
+          v.muted=false;
+          window.__stAdMuted=false;
+        }
+        if(v.playbackRate>4){
+          v.playbackRate=window.__stDesiredSpeed||1.0;
+        }
+        if(v.paused && !v.ended && !window.__stUserPaused){
+          try{
+            var playBtn=document.querySelector('.ytp-large-play-button');
+            if(playBtn && playBtn.offsetParent!==null) playBtn.click();
+            v.play();
+          }catch(e){}
+        }
+        if(!window.__stFirstFrameSent && !v.paused && v.readyState>=2 && v.videoWidth>0 && v.currentTime>0.05){
+          window.__stFirstFrameSent=true;
+          if(window.AndroidBridge) AndroidBridge.onFirstFrameRendered();
+        }
+        if(!window.__stEndedSent && (v.ended || (isFinite(v.duration)&&v.duration>3&&v.currentTime>=v.duration-0.35))){
+          window.__stEndedSent=true;
+          if(window.AndroidBridge) AndroidBridge.onEnded();
+          return;
+        }
+        if(window.AndroidBridge){
+          AndroidBridge.onStateUpdate(!v.paused, v.readyState<3, Math.floor((v.currentTime||0)*1000), Math.floor((v.duration||0)*1000));
+        }
+      }, 250);
+    })();
+    """.trimIndent(),
+    null,
+  )
+}
+
+private fun buildEmbedHtml(videoId: String, fillViewport: Boolean): String {
   val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+  val fitMode = if (fillViewport) "cover" else "contain"
   return """
     <!DOCTYPE html>
     <html>
@@ -271,12 +361,15 @@ private fun buildEmbedHtml(videoId: String): String {
           background: #000000;
           overflow: hidden;
         }
-        #player {
+        #player, iframe {
           position: fixed;
           top: 0;
           left: 0;
           width: 100%;
           height: 100%;
+        }
+        video {
+          object-fit: $fitMode !important;
         }
       </style>
     </head>
@@ -286,6 +379,8 @@ private fun buildEmbedHtml(videoId: String): String {
         var ytPlayer = null;
         var pollTimer = null;
         var apiReady = false;
+        var firstFrameSent = false;
+        var endedSent = false;
         setTimeout(function() {
           if (!apiReady && window.AndroidBridge) {
             AndroidBridge.onError(153);
@@ -315,7 +410,12 @@ private fun buildEmbedHtml(videoId: String): String {
               },
               onStateChange: function(e) {
                 var s = e.data;
-                if (s === 0) {
+                if (s === 1 && !firstFrameSent) {
+                  firstFrameSent = true;
+                  if (window.AndroidBridge) AndroidBridge.onFirstFrameRendered();
+                }
+                if (s === 0 && !endedSent) {
+                  endedSent = true;
                   if (window.AndroidBridge) AndroidBridge.onEnded();
                 } else {
                   reportState(s === 1, s === 3);
@@ -340,8 +440,12 @@ private fun buildEmbedHtml(videoId: String): String {
           pollTimer = setInterval(function() {
             if (!ytPlayer || !window.AndroidBridge) return;
             var s = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
+            if (s === 1 && !firstFrameSent) {
+              firstFrameSent = true;
+              AndroidBridge.onFirstFrameRendered();
+            }
             reportState(s === 1, s === 3);
-          }, 500);
+          }, 400);
         }
       </script>
       <script src="https://www.youtube.com/iframe_api"></script>

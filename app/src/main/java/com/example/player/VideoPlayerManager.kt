@@ -58,6 +58,7 @@ class VideoPlayerManager(context: Context) {
   private var currentSource: String? = null
   private var currentYoutubeId: String? = null
   private var progressJob: Job? = null
+  private var frameSafetyJob: Job? = null
   private var lastSyncedIsPlaying: Boolean? = null
 
   var webCommandHandler: ((String) -> Unit)? = null
@@ -145,6 +146,7 @@ class VideoPlayerManager(context: Context) {
     SharedPlayerHolder.currentArtist = artist
     SharedPlayerHolder.currentArtworkRes = artworkThumbRes
     currentYoutubeId = youtubeVideoId
+    frameSafetyJob?.cancel()
     exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
 
     if (youtubeVideoId != null && resolvedStream == null) {
@@ -289,6 +291,7 @@ class VideoPlayerManager(context: Context) {
 
   fun switchToYouTubeWeb(youtubeVideoId: String, mode: PlaybackEngineMode) {
     stopProgressLoop()
+    frameSafetyJob?.cancel()
     exoPlayer.pause()
     exoPlayer.clearMediaItems()
     currentSource = null
@@ -304,13 +307,28 @@ class VideoPlayerManager(context: Context) {
         engineMode = mode,
         activeYoutubeVideoId = youtubeVideoId,
         isPlaying = true,
-        isBuffering = mode == PlaybackEngineMode.YOUTUBE_EMBED,
-        hasRenderedFirstFrame = true,
+        isBuffering = true,
+        hasRenderedFirstFrame = false,
         currentPositionMs = 0L,
         errorMessage = null,
       )
     }
+    frameSafetyJob =
+      scope.launch {
+        delay(5500L)
+        if (_playbackState.value.engineMode != PlaybackEngineMode.EXOPLAYER &&
+          !_playbackState.value.hasRenderedFirstFrame
+        ) {
+          _playbackState.update { it.copy(hasRenderedFirstFrame = true, isBuffering = false) }
+        }
+      }
     startForegroundPlaybackService()
+  }
+
+  fun onWebFirstFrameRendered() {
+    if (_playbackState.value.engineMode == PlaybackEngineMode.EXOPLAYER) return
+    frameSafetyJob?.cancel()
+    _playbackState.update { it.copy(hasRenderedFirstFrame = true, isBuffering = false) }
   }
 
   fun onWebPlayerStateUpdate(
@@ -327,7 +345,6 @@ class VideoPlayerManager(context: Context) {
       it.copy(
         isPlaying = isPlaying,
         isBuffering = isBuffering,
-        hasRenderedFirstFrame = true,
         currentPositionMs = positionMs.coerceAtLeast(0L),
         durationMs = durationMs.coerceAtLeast(it.durationMs),
       )
@@ -453,6 +470,7 @@ class VideoPlayerManager(context: Context) {
 
   fun stopAndReset() {
     stopProgressLoop()
+    frameSafetyJob?.cancel()
     currentSource = null
     currentYoutubeId = null
     lastSyncedIsPlaying = null

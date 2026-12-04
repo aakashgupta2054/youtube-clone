@@ -273,6 +273,7 @@ fun SearchScreen(
               onVideoClick = { onVideoClick(video) },
               onChannelClick = { onChannelClick(video.channel.id) },
               onMoreClick = { onMoreClick(video) },
+              roundedCorners = gridColumns > 1,
             )
           }
           if (isLoadingMore) {

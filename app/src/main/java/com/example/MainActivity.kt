@@ -1,8 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -28,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -38,10 +41,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
@@ -148,13 +156,45 @@ fun StreamTubeApp(
   playbackState: com.example.player.PlaybackState,
 ) {
   val context = LocalContext.current
+  val view = LocalView.current
+  val configuration = LocalConfiguration.current
   val snackbarHostState = remember { SnackbarHostState() }
   val player by viewModel.playerManager.playerFlow.collectAsStateWithLifecycle()
   var askedNotificationPermission by remember { mutableStateOf(false) }
+  var fillVideoToScreen by remember(uiState.activeVideoId) { mutableStateOf(false) }
+
+  val isExpandedPlayerNow =
+    uiState.playerDisplayMode == PlayerDisplayMode.EXPANDED && uiState.activeVideo != null
+  val isImmersiveFullscreen = isExpandedPlayerNow && uiState.isFullscreen
+  val effectiveFillViewport = isExpandedPlayerNow && fillVideoToScreen
+
+  DisposableEffect(isImmersiveFullscreen) {
+    val activity = context as? Activity
+    val window = activity?.window
+    if (isImmersiveFullscreen && window != null) {
+      val controller = WindowCompat.getInsetsController(window, view)
+      controller.systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      controller.hide(WindowInsetsCompat.Type.systemBars())
+      if (configuration.smallestScreenWidthDp < 600) {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      }
+    }
+    onDispose {
+      if (isImmersiveFullscreen && window != null) {
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (configuration.smallestScreenWidthDp < 600) {
+          activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+      }
+    }
+  }
 
   val currentPlaybackState by rememberUpdatedState(playbackState)
   val currentPlayer by rememberUpdatedState(player)
   val currentBgPlay by rememberUpdatedState(uiState.backgroundPlayEnabled)
+  val currentFillViewport by rememberUpdatedState(effectiveFillViewport)
 
   // Single persistent player surface (ExoPlayer OR YouTube WebView) shared across Expanded & Miniplayer
   val sharedVideoSurface =
@@ -162,30 +202,38 @@ fun StreamTubeApp(
       movableContentOf<Modifier> { surfaceModifier ->
         val pState = currentPlaybackState
         val ytId = pState.activeYoutubeVideoId
+        val fillMode = currentFillViewport
         if (pState.engineMode != PlaybackEngineMode.EXOPLAYER && ytId != null) {
           YouTubeWebPlayer(
             videoId = ytId,
             engineMode = pState.engineMode,
             backgroundPlayEnabled = currentBgPlay,
+            fillViewport = fillMode,
             playerManager = viewModel.playerManager,
             modifier = surfaceModifier,
           )
         } else {
           val exo = currentPlayer
+          val targetResizeMode =
+            if (fillMode) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
           AndroidView(
             factory = { ctx ->
-              val view =
+              val playerView =
                 LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
                   as PlayerView
-              view.apply {
+              playerView.apply {
                 useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                resizeMode = targetResizeMode
                 this.player = exo
               }
             },
-            update = { view ->
-              if (view.player !== exo) {
-                view.player = exo
+            update = { playerView ->
+              if (playerView.player !== exo) {
+                playerView.player = exo
+              }
+              if (playerView.resizeMode != targetResizeMode) {
+                playerView.resizeMode = targetResizeMode
               }
             },
             modifier = surfaceModifier,
@@ -473,10 +521,12 @@ fun StreamTubeApp(
           playbackState = playbackState,
           playerSurface = sharedVideoSurface,
           isFullscreen = uiState.isFullscreen,
+          isFillViewport = fillVideoToScreen,
           captionsEnabled = uiState.captionsEnabled,
           autoplayEnabled = uiState.autoplayEnabled,
           onMinimize = viewModel::minimizePlayer,
           onToggleFullscreen = viewModel::toggleFullscreen,
+          onSetFillViewport = { fillVideoToScreen = it },
           onTogglePlayPause = viewModel.playerManager::togglePlayPause,
           onSeekTo = viewModel.playerManager::seekTo,
           onSeekBy = viewModel.playerManager::seekBy,

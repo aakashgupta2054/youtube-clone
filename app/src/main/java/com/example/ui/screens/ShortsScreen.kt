@@ -87,6 +87,7 @@ import com.example.model.VideoUiState
 import com.example.player.PlaybackState
 import com.example.player.VideoPlayerManager
 import com.example.ui.components.ChannelAvatar
+import com.example.ui.components.VideoThumbnailImage
 import com.example.ui.components.YouTubeWebPlayer
 import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.StreamRed
@@ -142,6 +143,7 @@ fun ShortsScreen(
     contentAlignment = Alignment.Center,
   ) {
     val isWideOrLandscape = maxWidth >= 600.dp
+    val isShortViewport = maxHeight < 520.dp
 
     VerticalPager(
       state = pagerState,
@@ -150,6 +152,7 @@ fun ShortsScreen(
     ) { page ->
       val item = shorts[page]
       val isCurrentPage = page == pagerState.currentPage
+      val isSettledActivePage = isCurrentPage && page == pagerState.settledPage
       var showPlayFeedback by remember { mutableStateOf(false) }
 
       LaunchedEffect(showPlayFeedback) {
@@ -159,178 +162,11 @@ fun ShortsScreen(
         }
       }
 
-      Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        Box(
-          modifier =
-            Modifier
-              .then(
-                if (isWideOrLandscape) {
-                  Modifier
-                    .fillMaxHeight()
-                    .padding(vertical = 10.dp)
-                    .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
-                    .widthIn(max = 460.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                } else {
-                  Modifier.fillMaxSize()
-                }
-              )
-              .pointerInput(item.video.id) {
-                detectTapGestures(
-                  onTap = {
-                    onTogglePlayPause()
-                    showPlayFeedback = true
-                  },
-                  onDoubleTap = {
-                    if (!item.isLiked) onLikeClick(item.video.id)
-                  },
-                )
-              }
-              .testTag("short_page_${item.video.id}"),
-        ) {
-        val thumb = item.video.thumbnailUrl ?: item.video.userMediaUri
-        if (thumb != null) {
-          AsyncImage(
-            model = thumb,
-            contentDescription = item.video.title,
-            placeholder = painterResource(id = item.video.fallbackThumbRes),
-            error = painterResource(id = item.video.fallbackThumbRes),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-        } else {
-          Image(
-            painter = painterResource(id = item.video.fallbackThumbRes),
-            contentDescription = item.video.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
-
-        // Real video playback surface on active settled page (ExoPlayer or YouTube WebView)
-        if (isCurrentPage && page == pagerState.settledPage) {
-          val ytId = item.video.youtubeVideoId
-          if (
-            playbackState.engineMode != PlaybackEngineMode.EXOPLAYER &&
-              ytId != null &&
-              playbackState.activeYoutubeVideoId == ytId
-          ) {
-            YouTubeWebPlayer(
-              videoId = ytId,
-              engineMode = playbackState.engineMode,
-              backgroundPlayEnabled = backgroundPlayEnabled,
-              playerManager = playerManager,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            AndroidView(
-              factory = { ctx ->
-                val view =
-                  LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
-                    as PlayerView
-                view.apply {
-                  useController = false
-                  resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                  this.player = player
-                }
-              },
-              update = { view ->
-                if (view.player !== player) {
-                  view.player = player
-                }
-              },
-              modifier = Modifier.fillMaxSize(),
-            )
-          }
-        }
-
-        // Top & Bottom Scrims
-        Box(
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .background(
-                Brush.verticalGradient(
-                  colors =
-                    listOf(
-                      Color.Black.copy(alpha = 0.45f),
-                      Color.Transparent,
-                      Color.Transparent,
-                      Color.Black.copy(alpha = 0.82f),
-                    )
-                )
-              )
-        )
-
-        // Top Shorts Header + Mute button
-        Row(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .statusBarsPadding()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "Shorts",
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
-          )
-          IconButton(
-            onClick = onToggleMute,
-            modifier =
-              Modifier
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.45f))
-                .size(40.dp),
-          ) {
-            Icon(
-              imageVector =
-                if (playbackState.isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-              contentDescription = "Toggle mute",
-              tint = Color.White,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-
-        // Center Play/Pause tap feedback
-        AnimatedVisibility(
-          visible = showPlayFeedback || !playbackState.isPlaying,
-          enter = fadeIn(),
-          exit = fadeOut(),
-          modifier = Modifier.align(Alignment.Center),
-        ) {
-          Box(
-            modifier =
-              Modifier
-                .size(68.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector =
-                if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(38.dp),
-            )
-          }
-        }
-
-        // Right-side vertical action bar
+      val renderActionColumn: @Composable (Modifier, Boolean) -> Unit = { colModifier, compact ->
         Column(
-          modifier =
-            Modifier
-              .align(Alignment.BottomEnd)
-              .padding(end = 10.dp, bottom = 22.dp),
+          modifier = colModifier,
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(14.dp),
+          verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
         ) {
           val likeScale by
             animateFloatAsState(
@@ -343,30 +179,35 @@ fun ShortsScreen(
             label = formatCompactCount(item.displayLikesCount),
             tint = if (item.isLiked) StreamRed else Color.White,
             iconModifier = Modifier.scale(likeScale),
+            compact = compact,
             onClick = { onLikeClick(item.video.id) },
           )
           ShortActionButton(
             icon = Icons.Default.ThumbDown,
             label = "Dislike",
             tint = if (item.isDisliked) Color(0xFF3EA6FF) else Color.White,
+            compact = compact,
             onClick = { onDislikeClick(item.video.id) },
           )
           ShortActionButton(
             icon = Icons.AutoMirrored.Filled.Comment,
             label = "Comments",
             tint = Color.White,
+            compact = compact,
             onClick = { onCommentClick(item.video.id) },
           )
           ShortActionButton(
             icon = Icons.AutoMirrored.Filled.Reply,
             label = "Share",
             tint = Color.White,
+            compact = compact,
             onClick = { onShareClick(item) },
           )
           ShortActionButton(
             icon = Icons.Default.Autorenew,
             label = "Remix",
             tint = Color.White,
+            compact = compact,
             onClick = { onShareClick(item) },
           )
 
@@ -374,121 +215,301 @@ fun ShortsScreen(
           Box(
             modifier =
               Modifier
-                .size(38.dp)
+                .size(if (compact) 32.dp else 38.dp)
                 .rotate(if (playbackState.isPlaying) discAngle else 0f)
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
           ) {
-            if (thumb != null) {
-              AsyncImage(
-                model = thumb,
-                contentDescription = "Original sound",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-              )
-            } else {
-              Image(
-                painter = painterResource(id = item.video.fallbackThumbRes),
-                contentDescription = "Original sound",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-              )
-            }
-          }
-        }
-
-        // Bottom-left channel + title + sound tag
-        Column(
-          modifier =
-            Modifier
-              .align(Alignment.BottomStart)
-              .padding(start = 14.dp, end = 80.dp, bottom = 20.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            ChannelAvatar(
-              channel = item.channel,
-              size = 36.dp,
-              onClick = { onChannelClick(item.channel.id) },
-            )
-            Text(
-              text = item.channel.handle,
-              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = Color.White,
-              modifier = Modifier.clickable { onChannelClick(item.channel.id) },
-            )
-            Surface(
-              onClick = { onSubscribeClick(item.channel.id) },
-              color =
-                if (item.isSubscribed) Color.White.copy(alpha = 0.22f)
-                else Color.White,
-              shape = RoundedCornerShape(18.dp),
-            ) {
-              Text(
-                text = if (item.isSubscribed) "Subscribed" else "Subscribe",
-                color = if (item.isSubscribed) Color.White else Color.Black,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-              )
-            }
-          }
-
-          Text(
-            text = item.video.title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Default.MusicNote,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(15.dp),
-            )
-            Text(
-              text = "Original sound • ${item.channel.name}",
-              style = MaterialTheme.typography.labelMedium,
-              color = Color.White.copy(alpha = 0.9f),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+            VideoThumbnailImage(
+              video = item.video,
+              contentDescription = "Original sound",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
             )
           }
         }
+      }
 
-        // Thin red progress bar along bottom edge
-        val progress =
-          if (playbackState.durationMs > 0L) {
-            (playbackState.currentPositionMs.toFloat() / playbackState.durationMs.toFloat())
-              .coerceIn(0f, 1f)
-          } else {
-            0f
-          }
-        Box(
+      Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+      ) {
+        Row(
           modifier =
-            Modifier
-              .align(Alignment.BottomStart)
-              .fillMaxWidth()
-              .height(2.5.dp)
-              .background(Color.White.copy(alpha = 0.2f)),
+            if (isWideOrLandscape) Modifier.fillMaxHeight().padding(vertical = 10.dp)
+            else Modifier.fillMaxSize(),
+          verticalAlignment = Alignment.Bottom,
+          horizontalArrangement = Arrangement.Center,
         ) {
           Box(
             modifier =
               Modifier
-                .fillMaxWidth(progress)
-                .height(2.5.dp)
-                .background(StreamRed)
-          )
+                .then(
+                  if (isWideOrLandscape) {
+                    Modifier
+                      .fillMaxHeight()
+                      .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
+                      .widthIn(min = 240.dp, max = 460.dp)
+                      .clip(RoundedCornerShape(18.dp))
+                  } else {
+                    Modifier.fillMaxSize()
+                  }
+                )
+                .pointerInput(item.video.id) {
+                  detectTapGestures(
+                    onTap = {
+                      onTogglePlayPause()
+                      showPlayFeedback = true
+                    },
+                    onDoubleTap = {
+                      if (!item.isLiked) onLikeClick(item.video.id)
+                    },
+                  )
+                }
+                .testTag("short_page_${item.video.id}"),
+          ) {
+            // Real video playback surface on active settled page (ExoPlayer or YouTube WebView)
+            if (isSettledActivePage) {
+              val ytId = item.video.youtubeVideoId
+              if (
+                playbackState.engineMode != PlaybackEngineMode.EXOPLAYER &&
+                  ytId != null &&
+                  playbackState.activeYoutubeVideoId == ytId
+              ) {
+                YouTubeWebPlayer(
+                  videoId = ytId,
+                  engineMode = playbackState.engineMode,
+                  backgroundPlayEnabled = backgroundPlayEnabled,
+                  fillViewport = true,
+                  playerManager = playerManager,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else {
+                AndroidView(
+                  factory = { ctx ->
+                    val view =
+                      LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false)
+                        as PlayerView
+                    view.apply {
+                      useController = false
+                      resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                      this.player = player
+                    }
+                  },
+                  update = { view ->
+                    if (view.player !== player) {
+                      view.player = player
+                    }
+                  },
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+
+            // Correct Short thumbnail stays smoothly on top until first frame renders
+            if (!isSettledActivePage || !playbackState.hasRenderedFirstFrame) {
+              VideoThumbnailImage(
+                video = item.video,
+                contentDescription = item.video.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+
+            // Top & Bottom Scrims
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .background(
+                    Brush.verticalGradient(
+                      colors =
+                        listOf(
+                          Color.Black.copy(alpha = 0.45f),
+                          Color.Transparent,
+                          Color.Transparent,
+                          Color.Black.copy(alpha = 0.82f),
+                        )
+                    )
+                  )
+            )
+
+            // Top Shorts Header + Mute button
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .then(if (isWideOrLandscape) Modifier else Modifier.statusBarsPadding())
+                  .padding(horizontal = 14.dp, vertical = 12.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Shorts",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+              )
+              IconButton(
+                onClick = onToggleMute,
+                modifier =
+                  Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .size(40.dp),
+              ) {
+                Icon(
+                  imageVector =
+                    if (playbackState.isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                  contentDescription = "Toggle mute",
+                  tint = Color.White,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+
+            // Center Play/Pause tap feedback
+            androidx.compose.animation.AnimatedVisibility(
+              visible = showPlayFeedback || !playbackState.isPlaying,
+              enter = fadeIn(),
+              exit = fadeOut(),
+              modifier = Modifier.align(Alignment.Center),
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .size(68.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector =
+                    if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                  contentDescription = null,
+                  tint = Color.White,
+                  modifier = Modifier.size(38.dp),
+                )
+              }
+            }
+
+            if (!isWideOrLandscape) {
+              renderActionColumn(
+                Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(end = 10.dp, bottom = 22.dp),
+                isShortViewport,
+              )
+            }
+
+            // Bottom-left channel + title + sound tag
+            Column(
+              modifier =
+                Modifier
+                  .align(Alignment.BottomStart)
+                  .padding(
+                    start = 14.dp,
+                    end = if (isWideOrLandscape) 14.dp else 80.dp,
+                    bottom = 20.dp,
+                  ),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                ChannelAvatar(
+                  channel = item.channel,
+                  size = 34.dp,
+                  onClick = { onChannelClick(item.channel.id) },
+                )
+                Text(
+                  text = item.channel.handle,
+                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier =
+                    Modifier
+                      .weight(1f, fill = false)
+                      .clickable { onChannelClick(item.channel.id) },
+                )
+                Surface(
+                  onClick = { onSubscribeClick(item.channel.id) },
+                  color =
+                    if (item.isSubscribed) Color.White.copy(alpha = 0.22f)
+                    else Color.White,
+                  shape = RoundedCornerShape(18.dp),
+                ) {
+                  Text(
+                    text = if (item.isSubscribed) "Subscribed" else "Subscribe",
+                    color = if (item.isSubscribed) Color.White else Color.Black,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
+              }
+
+              Text(
+                text = item.video.title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.MusicNote,
+                  contentDescription = null,
+                  tint = Color.White,
+                  modifier = Modifier.size(15.dp),
+                )
+                Text(
+                  text = "Original sound • ${item.channel.name}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Color.White.copy(alpha = 0.9f),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+
+            // Thin red progress bar along bottom edge
+            val progress =
+              if (playbackState.durationMs > 0L) {
+                (playbackState.currentPositionMs.toFloat() / playbackState.durationMs.toFloat())
+                  .coerceIn(0f, 1f)
+              } else {
+                0f
+              }
+            Box(
+              modifier =
+                Modifier
+                  .align(Alignment.BottomStart)
+                  .fillMaxWidth()
+                  .height(2.5.dp)
+                  .background(Color.White.copy(alpha = 0.2f)),
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .fillMaxWidth(progress)
+                    .height(2.5.dp)
+                    .background(StreamRed)
+              )
+            }
+          }
+
+          if (isWideOrLandscape) {
+            renderActionColumn(
+              Modifier.padding(start = 14.dp, bottom = 8.dp),
+              isShortViewport,
+            )
+          }
         }
-      }
       }
     }
   }
@@ -500,6 +521,7 @@ private fun ShortActionButton(
   label: String,
   tint: Color,
   iconModifier: Modifier = Modifier,
+  compact: Boolean = false,
   onClick: () -> Unit,
 ) {
   Column(
@@ -508,12 +530,12 @@ private fun ShortActionButton(
       Modifier
         .clip(RoundedCornerShape(12.dp))
         .clickable(onClick = onClick)
-        .padding(4.dp),
+        .padding(if (compact) 2.dp else 4.dp),
   ) {
     Box(
       modifier =
         Modifier
-          .size(44.dp)
+          .size(if (compact) 36.dp else 44.dp)
           .clip(CircleShape)
           .background(Color.Black.copy(alpha = 0.35f)),
       contentAlignment = Alignment.Center,
@@ -522,10 +544,10 @@ private fun ShortActionButton(
         imageVector = icon,
         contentDescription = label,
         tint = tint,
-        modifier = iconModifier.size(26.dp),
+        modifier = iconModifier.size(if (compact) 21.dp else 26.dp),
       )
     }
-    Spacer(modifier = Modifier.height(3.dp))
+    Spacer(modifier = Modifier.height(if (compact) 2.dp else 3.dp))
     Text(
       text = label,
       style = MaterialTheme.typography.labelSmall,
