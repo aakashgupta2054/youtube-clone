@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -114,6 +115,9 @@ fun YouTubeWebPlayer(
     factory = { context ->
       WebView(context).apply {
         setBackgroundColor(Color.BLACK)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(this, true)
         settings.apply {
           javaScriptEnabled = true
           domStorageEnabled = true

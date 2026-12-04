@@ -807,7 +807,7 @@ fun ExpandedWatchPlayerScreen(
           )
         }
 
-        items(upNextVideos, key = { it.video.id }) { related ->
+        items(upNextVideos, key = { "upnext_${it.video.id}" }) { related ->
           VideoFeedCard(
             videoState = related,
             onVideoClick = { onUpNextClick(related) },

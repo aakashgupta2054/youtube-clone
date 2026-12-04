@@ -98,6 +98,7 @@ fun ShortsScreen(
   playbackState: PlaybackState,
   backgroundPlayEnabled: Boolean,
   onPageSelected: (VideoUiState, Int) -> Unit,
+  onLoadMoreShorts: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onToggleMute: () -> Unit,
   onLikeClick: (String) -> Unit,
@@ -115,9 +116,12 @@ fun ShortsScreen(
       pageCount = { shorts.size },
     )
 
-  LaunchedEffect(pagerState.settledPage) {
+  LaunchedEffect(pagerState.settledPage, shorts.size) {
     val item = shorts.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
     onPageSelected(item, pagerState.settledPage)
+    if (pagerState.settledPage >= shorts.size - 3) {
+      onLoadMoreShorts()
+    }
   }
 
   val infiniteTransition = rememberInfiniteTransition(label = "discSpin")
@@ -132,6 +136,7 @@ fun ShortsScreen(
   Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
     VerticalPager(
       state = pagerState,
+      key = { page -> "short_${shorts[page].video.id}" },
       modifier = Modifier.fillMaxSize(),
     ) { page ->
       val item = shorts[page]

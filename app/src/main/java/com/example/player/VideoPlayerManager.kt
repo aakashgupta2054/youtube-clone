@@ -3,12 +3,18 @@ package com.example.player
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.example.data.remote.ResolvedStream
 import com.example.model.PlaybackEngineMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +57,7 @@ class VideoPlayerManager(context: Context) {
   private var currentSource: String? = null
   private var currentYoutubeId: String? = null
   private var progressJob: Job? = null
+  private var lastSyncedIsPlaying: Boolean? = null
 
   var webCommandHandler: ((String) -> Unit)? = null
   var onVideoEndedCallback: (() -> Unit)? = null
@@ -87,7 +94,7 @@ class VideoPlayerManager(context: Context) {
       override fun onPlayerError(error: PlaybackException) {
         val ytId = currentYoutubeId
         if (ytId != null && _playbackState.value.engineMode == PlaybackEngineMode.EXOPLAYER) {
-          // Direct googlevideo URL failed or returned 403 -> switch to full YouTube Embed WebView
+          // If direct stream failed/expired, fall back to embedded YouTube player (never 8s clip)
           switchToYouTubeWeb(ytId, PlaybackEngineMode.YOUTUBE_EMBED)
         } else {
           _playbackState.update {
@@ -113,14 +120,15 @@ class VideoPlayerManager(context: Context) {
   }
 
   /**
-   * Plays either a direct/local URI via ExoPlayer OR a real YouTube video ID via
-   * direct stream (if provided) with automatic fallback to YouTube IFrame / Mobile Web player.
-   * Never cuts off to an 8-second clip.
+   * Prepares playback for a local URI, direct MP4 URL, or YouTube video ID.
+   * For YouTube videos, waits briefly in buffering state while ViewModel resolves a native
+   * ExoPlayer stream (supporting full HD + real background audio playback), and only falls back
+   * to WebView if all native stream resolvers return null.
    */
   fun playMedia(
     urlOrUri: String,
     youtubeVideoId: String? = null,
-    directStreamUrl: String? = null,
+    resolvedStream: ResolvedStream? = null,
     title: String = "StreamTube Video",
     artist: String = "StreamTube",
     artworkThumbRes: Int? = null,
@@ -131,25 +139,48 @@ class VideoPlayerManager(context: Context) {
     SharedPlayerHolder.currentArtist = artist
     SharedPlayerHolder.currentArtworkRes = artworkThumbRes
     currentYoutubeId = youtubeVideoId
+    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
 
-    // If this is a real YouTube video and we don't have a verified direct stream yet,
-    // immediately play it in YouTube Embed WebView for instant full-length playback.
-    if (youtubeVideoId != null && directStreamUrl.isNullOrBlank()) {
-      switchToYouTubeWeb(youtubeVideoId, PlaybackEngineMode.YOUTUBE_EMBED)
+    if (youtubeVideoId != null && resolvedStream == null) {
+      // Stop any previous media cleanly and show buffering state until stream resolves
+      stopProgressLoop()
+      currentSource = null
+      SharedPlayerHolder.isExternalWebPlayback = false
+      SharedPlayerHolder.externalIsPlaying = false
+      exoPlayer.stop()
+      exoPlayer.clearMediaItems()
+      _playbackState.update {
+        it.copy(
+          engineMode = PlaybackEngineMode.EXOPLAYER,
+          activeYoutubeVideoId = youtubeVideoId,
+          isPlaying = false,
+          isBuffering = true,
+          hasRenderedFirstFrame = false,
+          currentPositionMs = 0L,
+          durationMs = 0L,
+          errorMessage = null,
+        )
+      }
       return
     }
 
-    val playableSource = directStreamUrl ?: urlOrUri
+    if (resolvedStream != null) {
+      playResolvedStreamInExoPlayer(
+        youtubeVideoId = youtubeVideoId,
+        stream = resolvedStream,
+        loop = loop,
+        startPositionMs = startPositionMs,
+      )
+      return
+    }
+
+    // Local URI or direct MP4 URL
     SharedPlayerHolder.isExternalWebPlayback = false
     SharedPlayerHolder.externalIsPlaying = false
-
-    val isSameSource = currentSource == playableSource &&
-      _playbackState.value.engineMode == PlaybackEngineMode.EXOPLAYER
-
-    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-
+    val isSameSource =
+      currentSource == urlOrUri && _playbackState.value.engineMode == PlaybackEngineMode.EXOPLAYER
     if (!isSameSource) {
-      currentSource = playableSource
+      currentSource = urlOrUri
       _playbackState.update {
         it.copy(
           engineMode = PlaybackEngineMode.EXOPLAYER,
@@ -160,7 +191,7 @@ class VideoPlayerManager(context: Context) {
           currentPositionMs = 0L,
         )
       }
-      exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(playableSource)))
+      exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(urlOrUri)))
       if (startPositionMs > 0L) {
         exoPlayer.seekTo(startPositionMs)
       }
@@ -171,19 +202,71 @@ class VideoPlayerManager(context: Context) {
     startForegroundPlaybackService()
   }
 
-  fun upgradeYouTubeStreamIfReady(youtubeVideoId: String, directStreamUrl: String) {
+  fun onYouTubeStreamResolved(youtubeVideoId: String, stream: ResolvedStream?) {
     if (currentYoutubeId != youtubeVideoId) return
-    // Only upgrade if the user hasn't already progressed far in WebView (first 2.5s)
-    if (_playbackState.value.currentPositionMs > 2500L) return
-    playMedia(
-      urlOrUri = directStreamUrl,
-      youtubeVideoId = youtubeVideoId,
-      directStreamUrl = directStreamUrl,
-      title = SharedPlayerHolder.currentTitle,
-      artist = SharedPlayerHolder.currentArtist,
-      artworkThumbRes = SharedPlayerHolder.currentArtworkRes,
-      loop = exoPlayer.repeatMode == Player.REPEAT_MODE_ONE,
-    )
+    if (stream != null) {
+      playResolvedStreamInExoPlayer(
+        youtubeVideoId = youtubeVideoId,
+        stream = stream,
+        loop = exoPlayer.repeatMode == Player.REPEAT_MODE_ONE,
+        startPositionMs = 0L,
+      )
+    } else {
+      switchToYouTubeWeb(youtubeVideoId, PlaybackEngineMode.YOUTUBE_EMBED)
+    }
+  }
+
+  @OptIn(UnstableApi::class)
+  private fun playResolvedStreamInExoPlayer(
+    youtubeVideoId: String?,
+    stream: ResolvedStream,
+    loop: Boolean,
+    startPositionMs: Long,
+  ) {
+    SharedPlayerHolder.isExternalWebPlayback = false
+    SharedPlayerHolder.externalIsPlaying = false
+    currentSource = stream.videoUrl
+    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+
+    _playbackState.update {
+      it.copy(
+        engineMode = PlaybackEngineMode.EXOPLAYER,
+        activeYoutubeVideoId = youtubeVideoId,
+        hasRenderedFirstFrame = false,
+        isBuffering = true,
+        errorMessage = null,
+        currentPositionMs = 0L,
+      )
+    }
+
+    val httpFactory =
+      DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(12_000)
+        .setReadTimeoutMs(15_000)
+        .apply {
+          if (!stream.userAgent.isNullOrBlank()) {
+            setUserAgent(stream.userAgent)
+          }
+        }
+    val progressiveFactory = ProgressiveMediaSource.Factory(httpFactory)
+    val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.videoUrl)))
+
+    if (!stream.audioUrl.isNullOrBlank()) {
+      val audioSource =
+        progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.audioUrl)))
+      exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
+    } else {
+      exoPlayer.setMediaSource(videoSource)
+    }
+
+    if (startPositionMs > 0L) {
+      exoPlayer.seekTo(startPositionMs)
+    }
+    exoPlayer.prepare()
+    exoPlayer.playWhenReady = true
+    exoPlayer.play()
+    startForegroundPlaybackService()
   }
 
   fun switchToYouTubeWeb(youtubeVideoId: String, mode: PlaybackEngineMode) {
@@ -192,6 +275,7 @@ class VideoPlayerManager(context: Context) {
     exoPlayer.clearMediaItems()
     currentSource = null
     currentYoutubeId = youtubeVideoId
+    lastSyncedIsPlaying = null
 
     SharedPlayerHolder.isExternalWebPlayback = true
     SharedPlayerHolder.externalIsPlaying = true
@@ -210,8 +294,6 @@ class VideoPlayerManager(context: Context) {
     }
     startForegroundPlaybackService()
   }
-
-  private var lastSyncedIsPlaying: Boolean? = null
 
   fun onWebPlayerStateUpdate(
     isPlaying: Boolean,
@@ -240,7 +322,6 @@ class VideoPlayerManager(context: Context) {
 
   fun onWebPlayerError(errorCode: Int) {
     val ytId = currentYoutubeId ?: return
-    // Errors 101 / 150 / 152 / 153 = embedding restricted/config issue -> fall back to full mobile YouTube watch page!
     if (_playbackState.value.engineMode == PlaybackEngineMode.YOUTUBE_EMBED) {
       switchToYouTubeWeb(ytId, PlaybackEngineMode.YOUTUBE_MOBILE_WEB)
     }
@@ -356,6 +437,7 @@ class VideoPlayerManager(context: Context) {
     stopProgressLoop()
     currentSource = null
     currentYoutubeId = null
+    lastSyncedIsPlaying = null
     SharedPlayerHolder.isExternalWebPlayback = false
     SharedPlayerHolder.externalIsPlaying = false
     exoPlayer.stop()
@@ -394,7 +476,9 @@ class VideoPlayerManager(context: Context) {
   fun release() {
     stopProgressLoop()
     exoPlayer.removeListener(listener)
-    val active = exoPlayer.isPlaying || (SharedPlayerHolder.isExternalWebPlayback && SharedPlayerHolder.externalIsPlaying)
+    val active =
+      exoPlayer.isPlaying ||
+        (SharedPlayerHolder.isExternalWebPlayback && SharedPlayerHolder.externalIsPlaying)
     if (!active) {
       SharedPlayerHolder.release()
     }

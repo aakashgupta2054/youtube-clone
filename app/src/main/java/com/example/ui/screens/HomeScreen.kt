@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
@@ -26,6 +28,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,10 +46,12 @@ fun HomeScreen(
   shorts: List<VideoUiState>,
   selectedCategory: String,
   isLoading: Boolean,
+  isLoadingMore: Boolean,
   errorMessage: String?,
   bottomContentPadding: androidx.compose.ui.unit.Dp,
   onSelectCategory: (String) -> Unit,
   onRetry: () -> Unit,
+  onLoadMore: () -> Unit,
   onVideoClick: (VideoUiState) -> Unit,
   onShortClick: (VideoUiState) -> Unit,
   onChannelClick: (String) -> Unit,
@@ -116,14 +122,27 @@ fun HomeScreen(
       }
     } else if (isTabletOrWide) {
       val columns = if (maxWidth >= 960.dp) 3 else 2
+      val gridState = rememberLazyGridState()
+      LaunchedEffect(gridState, videos.size) {
+        snapshotFlow {
+          val info = gridState.layoutInfo
+          val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+          lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+          if (total > 0 && lastVisible >= total - 4) {
+            onLoadMore()
+          }
+        }
+      }
       LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(columns),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottomContentPadding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
-        item(span = { GridItemSpan(columns) }) {
+        item(key = "grid_chips_row", span = { GridItemSpan(columns) }) {
           CategoryChipsRow(
             categories = SampleCatalog.categories,
             selectedCategory = selectedCategory,
@@ -131,7 +150,7 @@ fun HomeScreen(
             onExploreClick = onExploreClick,
           )
         }
-        items(videos.take(columns), key = { it.video.id }) { video ->
+        items(videos.take(columns), key = { "grid_top_${it.video.id}" }) { video ->
           VideoFeedCard(
             videoState = video,
             onVideoClick = { onVideoClick(video) },
@@ -140,7 +159,7 @@ fun HomeScreen(
           )
         }
         if (shorts.isNotEmpty() && selectedCategory == "All") {
-          item(span = { GridItemSpan(columns) }) {
+          item(key = "grid_shorts_shelf", span = { GridItemSpan(columns) }) {
             ShortsShelfSection(
               shorts = shorts,
               onShortClick = onShortClick,
@@ -148,7 +167,7 @@ fun HomeScreen(
             )
           }
         }
-        items(videos.drop(columns), key = { it.video.id }) { video ->
+        items(videos.drop(columns), key = { "grid_${it.video.id}" }) { video ->
           VideoFeedCard(
             videoState = video,
             onVideoClick = { onVideoClick(video) },
@@ -156,9 +175,32 @@ fun HomeScreen(
             onMoreClick = { onMoreClick(video) },
           )
         }
+        if (isLoadingMore) {
+          item(key = "grid_loading_more", span = { GridItemSpan(columns) }) {
+            Box(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(color = StreamRed, modifier = Modifier.size(28.dp))
+            }
+          }
+        }
       }
     } else {
+      val listState = rememberLazyListState()
+      LaunchedEffect(listState, videos.size) {
+        snapshotFlow {
+          val info = listState.layoutInfo
+          val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+          lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+          if (total > 0 && lastVisible >= total - 4) {
+            onLoadMore()
+          }
+        }
+      }
       LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = bottomContentPadding),
         modifier = Modifier.fillMaxSize(),
       ) {
@@ -170,7 +212,7 @@ fun HomeScreen(
             onExploreClick = onExploreClick,
           )
         }
-        itemsIndexed(videos, key = { _, item -> item.video.id }) { index, video ->
+        itemsIndexed(videos, key = { _, item -> "home_${item.video.id}" }) { index, video ->
           VideoFeedCard(
             videoState = video,
             onVideoClick = { onVideoClick(video) },
@@ -183,6 +225,16 @@ fun HomeScreen(
               onShortClick = onShortClick,
               onMoreClick = onMoreClick,
             )
+          }
+        }
+        if (isLoadingMore) {
+          item(key = "home_loading_more") {
+            Box(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(color = StreamRed, modifier = Modifier.size(28.dp))
+            }
           }
         }
       }

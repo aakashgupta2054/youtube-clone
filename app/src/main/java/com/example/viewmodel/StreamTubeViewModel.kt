@@ -46,12 +46,15 @@ data class StreamTubeUiState(
   val searchHistory: List<String> = emptyList(),
   val searchSuggestions: List<String> = emptyList(),
   val isSearching: Boolean = false,
+  val isLoadingMoreSearch: Boolean = false,
   val hasSubmittedSearch: Boolean = false,
   val searchError: String? = null,
   val searchResults: List<VideoUiState> = emptyList(),
   val isHomeLoading: Boolean = true,
+  val isLoadingMoreHome: Boolean = false,
   val homeError: String? = null,
   val isChannelLoading: Boolean = false,
+  val isLoadingMoreShorts: Boolean = false,
   val allVideos: List<VideoUiState> = emptyList(),
   val homeFeedVideos: List<VideoUiState> = emptyList(),
   val shortsFeed: List<VideoUiState> = emptyList(),
@@ -127,11 +130,20 @@ private data class PlayerUiOverlayState(
 private data class RemoteDataSnapshot(
   val homeVideos: List<VideoItem> = emptyList(),
   val isHomeLoading: Boolean = true,
+  val isLoadingMoreHome: Boolean = false,
+  val homeContinuation: String? = null,
+  val homePageIndex: Int = 0,
   val homeError: String? = null,
   val shortsVideos: List<VideoItem> = emptyList(),
+  val isLoadingMoreShorts: Boolean = false,
+  val shortsContinuation: String? = null,
+  val shortsPageIndex: Int = 0,
   val searchResults: List<VideoItem> = emptyList(),
   val searchSuggestions: List<String> = emptyList(),
   val isSearching: Boolean = false,
+  val isLoadingMoreSearch: Boolean = false,
+  val searchContinuation: String? = null,
+  val searchPageIndex: Int = 0,
   val hasSubmittedSearch: Boolean = false,
   val searchError: String? = null,
   val relatedVideos: List<VideoItem> = emptyList(),
@@ -175,7 +187,10 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   private val snackbarFlow = MutableStateFlow<String?>(null)
 
   private var homeLoadJob: Job? = null
+  private var homeMoreJob: Job? = null
+  private var shortsMoreJob: Job? = null
   private var searchJob: Job? = null
+  private var searchMoreJob: Job? = null
   private var suggestionsJob: Job? = null
   private var watchDetailsJob: Job? = null
   private var channelLoadJob: Job? = null
@@ -445,12 +460,15 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
         searchHistory = dbSnap.searches.map { it.query },
         searchSuggestions = remote.searchSuggestions,
         isSearching = remote.isSearching,
+        isLoadingMoreSearch = remote.isLoadingMoreSearch,
         hasSubmittedSearch = remote.hasSubmittedSearch,
         searchError = remote.searchError,
         searchResults = searchUi,
         isHomeLoading = remote.isHomeLoading,
+        isLoadingMoreHome = remote.isLoadingMoreHome,
         homeError = remote.homeError,
         isChannelLoading = remote.isChannelLoading,
+        isLoadingMoreShorts = remote.isLoadingMoreShorts,
         allVideos = allVideoUi,
         homeFeedVideos = homeVideoUi,
         shortsFeed = shortsUi,
@@ -482,9 +500,18 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
 
   fun loadHomeFeed(category: String) {
     homeLoadJob?.cancel()
+    homeMoreJob?.cancel()
     homeLoadJob =
       viewModelScope.launch {
-        remoteState.update { it.copy(isHomeLoading = true, homeError = null) }
+        remoteState.update {
+          it.copy(
+            isHomeLoading = true,
+            isLoadingMoreHome = false,
+            homeContinuation = null,
+            homePageIndex = 0,
+            homeError = null,
+          )
+        }
         val result = ytClient.fetchHomeFeed(category)
         if (result.videos.isNotEmpty()) {
           val newChannelMap = result.channels.associateBy { it.id }
@@ -492,6 +519,8 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
               homeVideos = result.videos,
               isHomeLoading = false,
+              homeContinuation = result.continuationToken,
+              homePageIndex = 0,
               homeError = null,
               channels = it.channels + newChannelMap,
             )
@@ -507,6 +536,68 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       }
   }
 
+  fun loadMoreHomeFeed() {
+    val snap = remoteState.value
+    if (snap.isHomeLoading || snap.isLoadingMoreHome || homeMoreJob?.isActive == true) return
+    val category = navState.value.category
+    val page = snap.homePageIndex
+    val discoveryQueries =
+      if (category.equals("All", true) || category.equals("New to you", true)) {
+        listOf(
+          "viral videos 2026",
+          "popular music videos",
+          "comedy sketches",
+          "science documentary 4k",
+          "sports highlights",
+          "official movie trailers 2026",
+          "tech gadgets unboxing",
+          "trending podcasts",
+          "gaming walkthrough",
+        )
+      } else {
+        listOf(
+          "$category popular 2026",
+          "$category latest uploads",
+          "$category highlights",
+          "best $category videos",
+        )
+      }
+    val fallbackQuery = discoveryQueries[page % discoveryQueries.size]
+    homeMoreJob =
+      viewModelScope.launch {
+        remoteState.update { it.copy(isLoadingMoreHome = true) }
+        var result =
+          ytClient.fetchMoreSearchOrFeed(
+            continuationToken = snap.homeContinuation,
+            fallbackQuery = fallbackQuery,
+            category = category,
+            forceShorts = false,
+          )
+        val existingIds = remoteState.value.homeVideos.map { it.id }.toSet()
+        var fresh = result.videos.filter { !it.isShort && !existingIds.contains(it.id) }
+        if (fresh.isEmpty()) {
+          val altQuery = discoveryQueries[(page + 1) % discoveryQueries.size]
+          result =
+            ytClient.fetchMoreSearchOrFeed(
+              continuationToken = null,
+              fallbackQuery = altQuery,
+              category = category,
+              forceShorts = false,
+            )
+          fresh = result.videos.filter { !it.isShort && !existingIds.contains(it.id) }
+        }
+        remoteState.update { cur ->
+          cur.copy(
+            homeVideos = (cur.homeVideos + fresh).distinctBy { it.id },
+            homeContinuation = result.continuationToken,
+            homePageIndex = cur.homePageIndex + 1,
+            isLoadingMoreHome = false,
+            channels = cur.channels + result.channels.associateBy { it.id },
+          )
+        }
+      }
+  }
+
   private fun loadShortsFeed() {
     viewModelScope.launch {
       val result = ytClient.fetchShortsFeed()
@@ -515,11 +606,64 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
         remoteState.update {
           it.copy(
             shortsVideos = result.videos,
+            shortsContinuation = result.continuationToken,
+            shortsPageIndex = 0,
             channels = it.channels + newChannelMap,
           )
         }
       }
     }
+  }
+
+  fun loadMoreShorts() {
+    val snap = remoteState.value
+    if (snap.isLoadingMoreShorts || shortsMoreJob?.isActive == true) return
+    val page = snap.shortsPageIndex
+    val queries =
+      listOf(
+        "#shorts viral 2026",
+        "#shorts music dance",
+        "#shorts funny comedy",
+        "#shorts gaming moments",
+        "#shorts cricket sports",
+        "#shorts tech facts",
+        "#shorts cooking food",
+        "#shorts motivation",
+      )
+    val fallbackQuery = queries[page % queries.size]
+    shortsMoreJob =
+      viewModelScope.launch {
+        remoteState.update { it.copy(isLoadingMoreShorts = true) }
+        var result =
+          ytClient.fetchMoreSearchOrFeed(
+            continuationToken = snap.shortsContinuation,
+            fallbackQuery = fallbackQuery,
+            category = "Shorts",
+            forceShorts = true,
+          )
+        val existingIds = remoteState.value.shortsVideos.map { it.id }.toSet()
+        var fresh = result.videos.map { it.copy(isShort = true) }.filter { !existingIds.contains(it.id) }
+        if (fresh.isEmpty()) {
+          val altQuery = queries[(page + 1) % queries.size]
+          result =
+            ytClient.fetchMoreSearchOrFeed(
+              continuationToken = null,
+              fallbackQuery = altQuery,
+              category = "Shorts",
+              forceShorts = true,
+            )
+          fresh = result.videos.map { it.copy(isShort = true) }.filter { !existingIds.contains(it.id) }
+        }
+        remoteState.update { cur ->
+          cur.copy(
+            shortsVideos = (cur.shortsVideos + fresh).distinctBy { it.id },
+            shortsContinuation = result.continuationToken,
+            shortsPageIndex = cur.shortsPageIndex + 1,
+            isLoadingMoreShorts = false,
+            channels = cur.channels + result.channels.associateBy { it.id },
+          )
+        }
+      }
   }
 
   fun selectTab(tab: MainTab) {
@@ -556,6 +700,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun updateSearchQuery(query: String) {
+    val changed = query != navState.value.searchQuery
     navState.update { it.copy(searchQuery = query) }
     if (query.isBlank()) {
       suggestionsJob?.cancel()
@@ -564,18 +709,47 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
           searchSuggestions = emptyList(),
           searchResults = emptyList(),
           hasSubmittedSearch = false,
+          isSearching = false,
           searchError = null,
         )
       }
       return
     }
+    if (changed) {
+      remoteState.update {
+        it.copy(
+          hasSubmittedSearch = false,
+          isSearching = false,
+          searchError = null,
+        )
+      }
+    }
     suggestionsJob?.cancel()
     suggestionsJob =
       viewModelScope.launch {
-        delay(200L)
+        delay(120L)
         val suggestions = ytClient.fetchSearchSuggestions(query)
         remoteState.update { it.copy(searchSuggestions = suggestions) }
       }
+  }
+
+  fun enterSearchEditMode() {
+    val q = navState.value.searchQuery.trim()
+    remoteState.update {
+      it.copy(
+        hasSubmittedSearch = false,
+        isSearching = false,
+        searchError = null,
+      )
+    }
+    if (q.isNotEmpty()) {
+      suggestionsJob?.cancel()
+      suggestionsJob =
+        viewModelScope.launch {
+          val suggestions = ytClient.fetchSearchSuggestions(q)
+          remoteState.update { it.copy(searchSuggestions = suggestions) }
+        }
+    }
   }
 
   fun submitSearch(query: String) {
@@ -587,12 +761,17 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
         dao.upsertSearchHistory(SearchHistoryEntity(query = trimmed))
       }
     }
+    suggestionsJob?.cancel()
     searchJob?.cancel()
+    searchMoreJob?.cancel()
     searchJob =
       viewModelScope.launch {
         remoteState.update {
           it.copy(
             isSearching = true,
+            isLoadingMoreSearch = false,
+            searchContinuation = null,
+            searchPageIndex = 0,
             hasSubmittedSearch = true,
             searchError = null,
           )
@@ -603,6 +782,8 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
           remoteState.update {
             it.copy(
               searchResults = result.videos,
+              searchContinuation = result.continuationToken,
+              searchPageIndex = 0,
               isSearching = false,
               searchError = null,
               channels = it.channels + newChannelMap,
@@ -612,10 +793,40 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
           remoteState.update {
             it.copy(
               searchResults = emptyList(),
+              searchContinuation = null,
               isSearching = false,
               searchError = "No YouTube results returned. Check connection and try again.",
             )
           }
+        }
+      }
+  }
+
+  fun loadMoreSearchResults() {
+    val query = navState.value.searchQuery.trim()
+    val snap = remoteState.value
+    if (query.isEmpty() || snap.isSearching || snap.isLoadingMoreSearch || searchMoreJob?.isActive == true) {
+      return
+    }
+    val nextPage = snap.searchPageIndex + 1
+    searchMoreJob =
+      viewModelScope.launch {
+        remoteState.update { it.copy(isLoadingMoreSearch = true) }
+        val result =
+          ytClient.fetchMoreSearchOrFeed(
+            continuationToken = snap.searchContinuation,
+            fallbackQuery = "$query ${listOf("latest", "full video", "trending", "hd")[nextPage % 4]}",
+            category = "Search",
+            forceShorts = false,
+          )
+        remoteState.update { cur ->
+          cur.copy(
+            searchResults = (cur.searchResults + result.videos).distinctBy { it.id },
+            searchContinuation = result.continuationToken,
+            searchPageIndex = cur.searchPageIndex + 1,
+            isLoadingMoreSearch = false,
+            channels = cur.channels + result.channels.associateBy { it.id },
+          )
         }
       }
   }
@@ -749,9 +960,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
             patchedVideos = cur.patchedVideos + (updatedVideo.id to updatedVideo),
           )
         }
-        details.directStreamUrl?.let { streamUrl ->
-          playerManager.upgradeYouTubeStreamIfReady(ytId, streamUrl)
-        }
+        playerManager.onYouTubeStreamResolved(ytId, details.resolvedStream)
       }
   }
 

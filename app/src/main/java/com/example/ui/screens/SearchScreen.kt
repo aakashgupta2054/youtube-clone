@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,9 +38,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,11 +66,14 @@ fun SearchScreen(
   searchSuggestions: List<String>,
   searchResults: List<VideoUiState>,
   isSearching: Boolean,
+  isLoadingMore: Boolean,
   hasSubmittedSearch: Boolean,
   searchError: String?,
   bottomContentPadding: Dp,
   onQueryChange: (String) -> Unit,
   onSubmitSearch: (String) -> Unit,
+  onEditSearch: () -> Unit,
+  onLoadMore: () -> Unit,
   onRemoveHistory: (String) -> Unit,
   onBack: () -> Unit,
   onVideoClick: (VideoUiState) -> Unit,
@@ -71,6 +82,14 @@ fun SearchScreen(
 ) {
   BackHandler(onBack = onBack)
   val keyboardController = LocalSoftwareKeyboardController.current
+  val focusManager = LocalFocusManager.current
+  val focusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(Unit) {
+    if (!hasSubmittedSearch) {
+      focusRequester.requestFocus()
+    }
+  }
 
   val trendingTags =
     listOf(
@@ -123,6 +142,7 @@ fun SearchScreen(
             keyboardActions =
               KeyboardActions(
                 onSearch = {
+                  focusManager.clearFocus()
                   keyboardController?.hide()
                   onSubmitSearch(query)
                 }
@@ -137,11 +157,23 @@ fun SearchScreen(
               }
               innerTextField()
             },
-            modifier = Modifier.weight(1f).testTag("search_input"),
+            modifier =
+              Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .onFocusChanged { state ->
+                  if (state.isFocused && hasSubmittedSearch) {
+                    onEditSearch()
+                  }
+                }
+                .testTag("search_input"),
           )
           if (query.isNotEmpty()) {
             IconButton(
-              onClick = { onQueryChange("") },
+              onClick = {
+                onQueryChange("")
+                focusRequester.requestFocus()
+              },
               modifier = Modifier.size(32.dp),
             ) {
               Icon(
@@ -157,6 +189,7 @@ fun SearchScreen(
       IconButton(
         onClick = {
           if (query.isNotBlank()) {
+            focusManager.clearFocus()
             keyboardController?.hide()
             onSubmitSearch(query)
           }
@@ -188,18 +221,41 @@ fun SearchScreen(
       }
 
       hasSubmittedSearch && searchResults.isNotEmpty() -> {
+        val listState = rememberLazyListState()
+        LaunchedEffect(listState, searchResults.size) {
+          snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to info.totalItemsCount
+          }.collect { (lastVisible, total) ->
+            if (total > 0 && lastVisible >= total - 4) {
+              onLoadMore()
+            }
+          }
+        }
         LazyColumn(
+          state = listState,
           contentPadding = PaddingValues(top = 8.dp, bottom = bottomContentPadding),
           verticalArrangement = Arrangement.spacedBy(2.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
-          items(searchResults, key = { it.video.id }) { video ->
+          items(searchResults.distinctBy { it.video.id }, key = { "result_${it.video.id}" }) { video ->
             VideoFeedCard(
               videoState = video,
               onVideoClick = { onVideoClick(video) },
               onChannelClick = { onChannelClick(video.channel.id) },
               onMoreClick = { onMoreClick(video) },
             )
+          }
+          if (isLoadingMore) {
+            item(key = "search_loading_more") {
+              Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                CircularProgressIndicator(color = StreamRed, modifier = Modifier.size(28.dp))
+              }
+            }
           }
         }
       }
@@ -228,17 +284,67 @@ fun SearchScreen(
         }
       }
 
-      query.isNotBlank() && searchSuggestions.isNotEmpty() -> {
+      query.isNotBlank() -> {
+        val matchingHistory =
+          searchHistory
+            .distinct()
+            .filter { it.contains(query.trim(), ignoreCase = true) }
+            .take(3)
+        val filteredSuggestions =
+          searchSuggestions
+            .distinct()
+            .filter { sug -> matchingHistory.none { it.equals(sug, ignoreCase = true) } }
+
         LazyColumn(
           contentPadding = PaddingValues(bottom = bottomContentPadding),
           modifier = Modifier.fillMaxSize(),
         ) {
-          items(searchSuggestions, key = { it }) { suggestion ->
+          items(matchingHistory, key = { "match_history_$it" }) { pastQuery ->
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
                   .clickable {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    onSubmitSearch(pastQuery)
+                  }
+                  .padding(horizontal = 16.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Default.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(16.dp))
+              Text(
+                text = pastQuery,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(
+                onClick = { onQueryChange(pastQuery) },
+                modifier = Modifier.size(32.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.NorthWest,
+                  contentDescription = "Fill query",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+
+          items(filteredSuggestions, key = { "suggestion_$it" }) { suggestion ->
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    focusManager.clearFocus()
                     keyboardController?.hide()
                     onSubmitSearch(suggestion)
                   }
@@ -270,6 +376,36 @@ fun SearchScreen(
               }
             }
           }
+
+          if (matchingHistory.isEmpty() && filteredSuggestions.isEmpty()) {
+            item(key = "direct_search_row") {
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                      focusManager.clearFocus()
+                      keyboardController?.hide()
+                      onSubmitSearch(query)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Search,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                  text = query.trim(),
+                  style = MaterialTheme.typography.bodyLarge,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+          }
         }
       }
 
@@ -279,12 +415,13 @@ fun SearchScreen(
           modifier = Modifier.fillMaxSize(),
         ) {
           if (searchHistory.isNotEmpty()) {
-            items(searchHistory, key = { it }) { pastQuery ->
+            items(searchHistory.distinct(), key = { "history_$it" }) { pastQuery ->
               Row(
                 modifier =
                   Modifier
                     .fillMaxWidth()
                     .clickable {
+                      focusManager.clearFocus()
                       keyboardController?.hide()
                       onSubmitSearch(pastQuery)
                     }
@@ -318,7 +455,7 @@ fun SearchScreen(
             }
           }
 
-          item {
+          item(key = "trending_header") {
             Text(
               text = "Trending searches",
               style = MaterialTheme.typography.titleSmall,
@@ -326,12 +463,13 @@ fun SearchScreen(
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
           }
-          items(trendingTags, key = { it }) { tag ->
+          items(trendingTags, key = { "trending_$it" }) { tag ->
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
                   .clickable {
+                    focusManager.clearFocus()
                     keyboardController?.hide()
                     onSubmitSearch(tag)
                   }
