@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,11 +84,9 @@ fun SubscriptionsScreen(
     return
   }
 
-  LazyColumn(
-    contentPadding = PaddingValues(bottom = bottomContentPadding),
-    modifier = Modifier.fillMaxSize(),
-  ) {
-    item(key = "sub_channels_strip") {
+  @Composable
+  fun ChannelsStripHeader() {
+    Column(modifier = Modifier.fillMaxWidth()) {
       Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -93,7 +96,7 @@ fun SubscriptionsScreen(
           contentPadding = PaddingValues(horizontal = 12.dp),
           horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          items(subscribedChannels, key = { it.id }) { channel ->
+          items(subscribedChannels, key = { "sub_ch_${it.id}" }) { channel ->
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
               modifier =
@@ -134,37 +137,91 @@ fun SubscriptionsScreen(
       }
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.8.dp)
     }
+  }
 
-    item(key = "sub_filters") {
-      CategoryChipsRow(
-        categories = SampleCatalog.subscriptionFilters,
-        selectedCategory = selectedFilter,
-        showExploreIcon = false,
-        onSelectCategory = onSelectFilter,
-      )
-    }
-
-    if (videos.isEmpty()) {
-      item {
-        Box(
-          modifier = Modifier.fillMaxWidth().padding(32.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "No videos match \"$selectedFilter\" from your subscriptions.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val isWide = maxWidth >= 600.dp
+    if (isWide) {
+      val columns = if (maxWidth >= 960.dp) 3 else 2
+      LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottomContentPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        item(key = "sub_channels_strip", span = { GridItemSpan(columns) }) {
+          ChannelsStripHeader()
+        }
+        item(key = "sub_filters", span = { GridItemSpan(columns) }) {
+          CategoryChipsRow(
+            categories = SampleCatalog.subscriptionFilters,
+            selectedCategory = selectedFilter,
+            showExploreIcon = false,
+            onSelectCategory = onSelectFilter,
           )
+        }
+        if (videos.isEmpty()) {
+          item(key = "sub_empty", span = { GridItemSpan(columns) }) {
+            Box(
+              modifier = Modifier.fillMaxWidth().padding(32.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = "No videos match \"$selectedFilter\" from your subscriptions.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        } else {
+          items(videos, key = { "sub_grid_${it.video.id}" }) { video ->
+            VideoFeedCard(
+              videoState = video,
+              onVideoClick = { onVideoClick(video) },
+              onChannelClick = { onChannelClick(video.channel.id) },
+              onMoreClick = { onMoreClick(video) },
+            )
+          }
         }
       }
     } else {
-      items(videos, key = { it.video.id }) { video ->
-        VideoFeedCard(
-          videoState = video,
-          onVideoClick = { onVideoClick(video) },
-          onChannelClick = { onChannelClick(video.channel.id) },
-          onMoreClick = { onMoreClick(video) },
-        )
+      LazyColumn(
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        item(key = "sub_channels_strip") { ChannelsStripHeader() }
+        item(key = "sub_filters") {
+          CategoryChipsRow(
+            categories = SampleCatalog.subscriptionFilters,
+            selectedCategory = selectedFilter,
+            showExploreIcon = false,
+            onSelectCategory = onSelectFilter,
+          )
+        }
+        if (videos.isEmpty()) {
+          item(key = "sub_empty") {
+            Box(
+              modifier = Modifier.fillMaxWidth().padding(32.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = "No videos match \"$selectedFilter\" from your subscriptions.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        } else {
+          items(videos, key = { "sub_${it.video.id}" }) { video ->
+            VideoFeedCard(
+              videoState = video,
+              onVideoClick = { onVideoClick(video) },
+              onChannelClick = { onChannelClick(video.channel.id) },
+              onMoreClick = { onMoreClick(video) },
+            )
+          }
+        }
       }
     }
   }

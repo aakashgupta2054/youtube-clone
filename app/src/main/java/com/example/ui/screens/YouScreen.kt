@@ -6,11 +6,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,8 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -107,10 +114,14 @@ fun YouScreen(
     )
   }
 
-  LazyColumn(
-    contentPadding = PaddingValues(bottom = bottomContentPadding),
+  Box(
     modifier = Modifier.fillMaxSize(),
+    contentAlignment = Alignment.TopCenter,
   ) {
+    LazyColumn(
+      contentPadding = PaddingValues(bottom = bottomContentPadding),
+      modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth().fillMaxHeight(),
+    ) {
     // Profile Header
     item(key = "you_profile_header") {
       Row(
@@ -264,6 +275,7 @@ fun YouScreen(
         subtitle = "View playback summary",
         onClick = { showWatchStatsDialog = true },
       )
+    }
     }
   }
 }
@@ -493,123 +505,149 @@ fun ChannelDetailScreen(
 ) {
   BackHandler(onBack = onBack)
 
-  LazyColumn(
-    contentPadding = PaddingValues(bottom = bottomContentPadding),
+  BoxWithConstraints(
     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
   ) {
-    item(key = "channel_top") {
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .height(120.dp)
-            .background(
-              Brush.linearGradient(
-                colors =
-                  listOf(
-                    Color(channel.avatarColorHex),
-                    Color(channel.avatarColorHex).copy(alpha = 0.55f),
-                    MaterialTheme.colorScheme.surfaceContainer,
-                  )
-              )
-            ),
-      ) {
-        IconButton(
-          onClick = onBack,
-          modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = stringResource(R.string.cd_back),
-            tint = Color.White,
-          )
-        }
+    val gridColumns =
+      when {
+        maxWidth >= 960.dp -> 3
+        maxWidth >= 600.dp -> 2
+        else -> 1
       }
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          ChannelAvatar(channel = channel, size = 64.dp)
-          Spacer(modifier = Modifier.width(14.dp))
-          Column {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
+
+    LazyVerticalGrid(
+      columns = GridCells.Fixed(gridColumns),
+      contentPadding =
+        PaddingValues(
+          start = if (gridColumns > 1) 12.dp else 0.dp,
+          end = if (gridColumns > 1) 12.dp else 0.dp,
+          bottom = bottomContentPadding,
+        ),
+      horizontalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 0.dp),
+      verticalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 0.dp),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      item(key = "channel_top", span = { GridItemSpan(maxLineSpan) }) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(120.dp)
+                .background(
+                  Brush.linearGradient(
+                    colors =
+                      listOf(
+                        Color(channel.avatarColorHex),
+                        Color(channel.avatarColorHex).copy(alpha = 0.55f),
+                        MaterialTheme.colorScheme.surfaceContainer,
+                      )
+                  )
+                ),
+          ) {
+            IconButton(
+              onClick = onBack,
+              modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
             ) {
-              Text(text = channel.name, style = MaterialTheme.typography.headlineMedium)
-              if (channel.isVerified) VerifiedBadge()
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.cd_back),
+                tint = Color.White,
+              )
+            }
+          }
+          Column(
+            modifier =
+              Modifier
+                .widthIn(max = 880.dp)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              ChannelAvatar(channel = channel, size = 64.dp)
+              Spacer(modifier = Modifier.width(14.dp))
+              Column {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Text(text = channel.name, style = MaterialTheme.typography.headlineMedium)
+                  if (channel.isVerified) VerifiedBadge()
+                }
+                Text(
+                  text = "${channel.handle} • ${channel.subscriberCountText}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
             Text(
-              text = "${channel.handle} • ${channel.subscriberCountText}",
-              style = MaterialTheme.typography.bodySmall,
+              text = channel.description,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (channel.id != SampleCatalog.userChannel.id) {
+              Surface(
+                onClick = onToggleSubscribe,
+                color =
+                  if (isSubscribed) MaterialTheme.colorScheme.surfaceContainerHigh
+                  else MaterialTheme.colorScheme.secondary,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+              ) {
+                Box(
+                  modifier = Modifier.padding(vertical = 10.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = if (isSubscribed) "Subscribed" else "Subscribe",
+                    color =
+                      if (isSubscribed) MaterialTheme.colorScheme.onSurface
+                      else MaterialTheme.colorScheme.onSecondary,
+                    style = MaterialTheme.typography.labelLarge,
+                  )
+                }
+              }
+            }
+          }
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+      }
+
+      if (isLoading && channelVideos.isEmpty()) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+          Box(
+            modifier = Modifier.fillMaxWidth().padding(40.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            androidx.compose.material3.CircularProgressIndicator(color = StreamRed)
+          }
+        }
+      } else if (channelVideos.isEmpty()) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+          Box(
+            modifier = Modifier.fillMaxWidth().padding(32.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "No videos uploaded yet.",
+              style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
-        Text(
-          text = channel.description,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (channel.id != SampleCatalog.userChannel.id) {
-          Surface(
-            onClick = onToggleSubscribe,
-            color =
-              if (isSubscribed) MaterialTheme.colorScheme.surfaceContainerHigh
-              else MaterialTheme.colorScheme.secondary,
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Box(
-              modifier = Modifier.padding(vertical = 10.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = if (isSubscribed) "Subscribed" else "Subscribe",
-                color =
-                  if (isSubscribed) MaterialTheme.colorScheme.onSurface
-                  else MaterialTheme.colorScheme.onSecondary,
-                style = MaterialTheme.typography.labelLarge,
-              )
-            }
-          }
-        }
-      }
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-
-    if (isLoading && channelVideos.isEmpty()) {
-      item {
-        Box(
-          modifier = Modifier.fillMaxWidth().padding(40.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          androidx.compose.material3.CircularProgressIndicator(color = StreamRed)
-        }
-      }
-    } else if (channelVideos.isEmpty()) {
-      item {
-        Box(
-          modifier = Modifier.fillMaxWidth().padding(32.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "No videos uploaded yet.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+      } else {
+        items(channelVideos, key = { it.video.id }) { video ->
+          VideoFeedCard(
+            videoState = video,
+            onVideoClick = { onVideoClick(video) },
+            onChannelClick = {},
+            onMoreClick = { onMoreClick(video) },
           )
         }
-      }
-    } else {
-      items(channelVideos, key = { it.video.id }) { video ->
-        VideoFeedCard(
-          videoState = video,
-          onVideoClick = { onVideoClick(video) },
-          onChannelClick = {},
-          onMoreClick = { onMoreClick(video) },
-        )
       }
     }
   }
@@ -685,17 +723,34 @@ fun PlaylistDetailScreen(
         )
       }
     } else {
-      LazyColumn(
-        contentPadding = PaddingValues(top = 8.dp, bottom = bottomContentPadding),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(videos, key = { it.video.id }) { video ->
-          VideoFeedCard(
-            videoState = video,
-            onVideoClick = { onVideoClick(video) },
-            onChannelClick = { onChannelClick(video.channel.id) },
-            onMoreClick = { onMoreClick(video) },
-          )
+      BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val gridColumns =
+          when {
+            maxWidth >= 960.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+          }
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(gridColumns),
+          contentPadding =
+            PaddingValues(
+              start = if (gridColumns > 1) 12.dp else 0.dp,
+              end = if (gridColumns > 1) 12.dp else 0.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
+          horizontalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 0.dp),
+          verticalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 0.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          items(videos, key = { it.video.id }) { video ->
+            VideoFeedCard(
+              videoState = video,
+              onVideoClick = { onVideoClick(video) },
+              onChannelClick = { onChannelClick(video.channel.id) },
+              onMoreClick = { onMoreClick(video) },
+            )
+          }
         }
       }
     }

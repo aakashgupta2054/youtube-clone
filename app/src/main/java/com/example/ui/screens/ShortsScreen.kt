@@ -20,15 +20,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -133,7 +137,12 @@ fun ShortsScreen(
       label = "angle",
     )
 
-  Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+  BoxWithConstraints(
+    modifier = Modifier.fillMaxSize().background(Color.Black),
+    contentAlignment = Alignment.Center,
+  ) {
+    val isWideOrLandscape = maxWidth >= 600.dp
+
     VerticalPager(
       state = pagerState,
       key = { page -> "short_${shorts[page].video.id}" },
@@ -151,22 +160,37 @@ fun ShortsScreen(
       }
 
       Box(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .pointerInput(item.video.id) {
-              detectTapGestures(
-                onTap = {
-                  onTogglePlayPause()
-                  showPlayFeedback = true
-                },
-                onDoubleTap = {
-                  if (!item.isLiked) onLikeClick(item.video.id)
-                },
-              )
-            }
-            .testTag("short_page_${item.video.id}"),
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
       ) {
+        Box(
+          modifier =
+            Modifier
+              .then(
+                if (isWideOrLandscape) {
+                  Modifier
+                    .fillMaxHeight()
+                    .padding(vertical = 10.dp)
+                    .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
+                    .widthIn(max = 460.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                } else {
+                  Modifier.fillMaxSize()
+                }
+              )
+              .pointerInput(item.video.id) {
+                detectTapGestures(
+                  onTap = {
+                    onTogglePlayPause()
+                    showPlayFeedback = true
+                  },
+                  onDoubleTap = {
+                    if (!item.isLiked) onLikeClick(item.video.id)
+                  },
+                )
+              }
+              .testTag("short_page_${item.video.id}"),
+        ) {
         val thumb = item.video.thumbnailUrl ?: item.video.userMediaUri
         if (thumb != null) {
           AsyncImage(
@@ -464,6 +488,7 @@ fun ShortsScreen(
                 .background(StreamRed)
           )
         }
+      }
       }
     }
   }

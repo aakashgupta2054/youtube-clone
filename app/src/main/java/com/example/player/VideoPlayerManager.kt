@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.example.data.remote.ResolvedStream
@@ -67,7 +68,12 @@ class VideoPlayerManager(context: Context) {
       override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (_playbackState.value.engineMode != PlaybackEngineMode.EXOPLAYER) return
         _playbackState.update { it.copy(isPlaying = isPlaying) }
-        if (isPlaying) startProgressLoop() else stopProgressLoop()
+        if (isPlaying) {
+          startProgressLoop()
+          startForegroundPlaybackService()
+        } else {
+          stopProgressLoop()
+        }
       }
 
       override fun onRenderedFirstFrame() {
@@ -94,8 +100,8 @@ class VideoPlayerManager(context: Context) {
       override fun onPlayerError(error: PlaybackException) {
         val ytId = currentYoutubeId
         if (ytId != null && _playbackState.value.engineMode == PlaybackEngineMode.EXOPLAYER) {
-          // If direct stream failed/expired, fall back to embedded YouTube player (never 8s clip)
-          switchToYouTubeWeb(ytId, PlaybackEngineMode.YOUTUBE_EMBED)
+          // If direct stream failed/expired, fall back directly to mobile web player (avoid bot-check embed)
+          switchToYouTubeWeb(ytId, PlaybackEngineMode.YOUTUBE_MOBILE_WEB)
         } else {
           _playbackState.update {
             it.copy(
@@ -212,7 +218,7 @@ class VideoPlayerManager(context: Context) {
         startPositionMs = 0L,
       )
     } else {
-      switchToYouTubeWeb(youtubeVideoId, PlaybackEngineMode.YOUTUBE_EMBED)
+      switchToYouTubeWeb(youtubeVideoId, PlaybackEngineMode.YOUTUBE_MOBILE_WEB)
     }
   }
 
@@ -242,22 +248,34 @@ class VideoPlayerManager(context: Context) {
     val httpFactory =
       DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(12_000)
-        .setReadTimeoutMs(15_000)
+        .setConnectTimeoutMs(10_000)
+        .setReadTimeoutMs(12_000)
         .apply {
           if (!stream.userAgent.isNullOrBlank()) {
             setUserAgent(stream.userAgent)
           }
         }
-    val progressiveFactory = ProgressiveMediaSource.Factory(httpFactory)
-    val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.videoUrl)))
+    val looksLikeHls =
+      stream.isHls ||
+        stream.videoUrl.contains(".m3u8", ignoreCase = true) ||
+        stream.videoUrl.contains("manifest/hls", ignoreCase = true)
 
-    if (!stream.audioUrl.isNullOrBlank()) {
-      val audioSource =
-        progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.audioUrl)))
-      exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
+    if (looksLikeHls) {
+      val hlsSource =
+        HlsMediaSource.Factory(httpFactory)
+          .createMediaSource(MediaItem.fromUri(Uri.parse(stream.videoUrl)))
+      exoPlayer.setMediaSource(hlsSource)
     } else {
-      exoPlayer.setMediaSource(videoSource)
+      val progressiveFactory = ProgressiveMediaSource.Factory(httpFactory)
+      val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.videoUrl)))
+
+      if (!stream.audioUrl.isNullOrBlank()) {
+        val audioSource =
+          progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(stream.audioUrl)))
+        exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
+      } else {
+        exoPlayer.setMediaSource(videoSource)
+      }
     }
 
     if (startPositionMs > 0L) {

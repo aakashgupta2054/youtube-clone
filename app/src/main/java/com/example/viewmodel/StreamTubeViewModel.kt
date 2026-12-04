@@ -26,6 +26,7 @@ import com.example.model.VideoUiState
 import com.example.player.PlaybackState
 import com.example.player.VideoPlayerManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -939,7 +940,13 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     watchDetailsJob?.cancel()
     watchDetailsJob =
       viewModelScope.launch {
-        val details = ytClient.fetchWatchDetails(ytId)
+        val streamDeferred = async { ytClient.resolvePlayableStream(ytId) }
+        val metaDeferred = async { ytClient.fetchWatchDetailsMetadata(ytId) }
+
+        val resolvedStream = streamDeferred.await()
+        playerManager.onYouTubeStreamResolved(ytId, resolvedStream)
+
+        val details = metaDeferred.await()
         remoteState.update { cur ->
           val updatedVideo =
             target.video.copy(
@@ -960,7 +967,6 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
             patchedVideos = cur.patchedVideos + (updatedVideo.id to updatedVideo),
           )
         }
-        playerManager.onYouTubeStreamResolved(ytId, details.resolvedStream)
       }
   }
 

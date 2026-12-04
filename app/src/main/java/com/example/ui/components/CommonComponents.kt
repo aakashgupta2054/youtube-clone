@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,9 +43,14 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Subscriptions
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -221,7 +227,7 @@ fun StreamTubeTopBar(
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.clickable(onClick = onLogoClick),
+        modifier = Modifier.weight(1f).clickable(onClick = onLogoClick),
       ) {
         StreamTubeBrandLogo()
         if (isIncognito) {
@@ -763,6 +769,134 @@ fun StreamTubeBottomNav(
         )
       }
     }
+  }
+}
+
+@Composable
+fun StreamTubeNavigationRail(
+  currentTab: MainTab,
+  isDarkOverlay: Boolean = false,
+  onSelectTab: (MainTab) -> Unit,
+  onCreateClick: () -> Unit,
+) {
+  val bgColor = if (isDarkOverlay) Color(0xFF0F0F0F) else MaterialTheme.colorScheme.surface
+  val fgColor = if (isDarkOverlay) Color.White else MaterialTheme.colorScheme.onSurface
+  val mutedColor =
+    if (isDarkOverlay) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
+  val dividerColor =
+    if (isDarkOverlay) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant
+
+  Row(modifier = Modifier.fillMaxHeight().background(bgColor)) {
+    NavigationRail(
+      containerColor = bgColor,
+      contentColor = fgColor,
+      modifier = Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding(),
+      header = {
+        Spacer(modifier = Modifier.height(8.dp))
+        FloatingActionButton(
+          onClick = onCreateClick,
+          containerColor =
+            if (isDarkOverlay) Color.White.copy(alpha = 0.16f)
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = fgColor,
+          elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+          modifier = Modifier.size(48.dp).testTag("rail_create"),
+        ) {
+          Icon(
+            imageVector = Icons.Default.Add,
+            contentDescription = stringResource(R.string.nav_create),
+          )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+      },
+    ) {
+      val itemColors =
+        NavigationRailItemDefaults.colors(
+          selectedIconColor = fgColor,
+          selectedTextColor = fgColor,
+          unselectedIconColor = mutedColor,
+          unselectedTextColor = mutedColor,
+          indicatorColor =
+            if (isDarkOverlay) Color.White.copy(alpha = 0.14f)
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
+
+      NavigationRailItem(
+        selected = currentTab == MainTab.HOME,
+        onClick = { onSelectTab(MainTab.HOME) },
+        icon = {
+          Icon(
+            imageVector = if (currentTab == MainTab.HOME) Icons.Filled.Home else Icons.Outlined.Home,
+            contentDescription = stringResource(R.string.nav_home),
+          )
+        },
+        label = { Text(stringResource(R.string.nav_home), maxLines = 1) },
+        colors = itemColors,
+        modifier = Modifier.testTag("rail_home"),
+      )
+
+      NavigationRailItem(
+        selected = currentTab == MainTab.SHORTS,
+        onClick = { onSelectTab(MainTab.SHORTS) },
+        icon = {
+          Icon(
+            imageVector =
+              if (currentTab == MainTab.SHORTS) Icons.Filled.Bolt else Icons.Outlined.PlayCircle,
+            contentDescription = stringResource(R.string.nav_shorts),
+          )
+        },
+        label = { Text(stringResource(R.string.nav_shorts), maxLines = 1) },
+        colors = itemColors,
+        modifier = Modifier.testTag("rail_shorts"),
+      )
+
+      NavigationRailItem(
+        selected = currentTab == MainTab.SUBSCRIPTIONS,
+        onClick = { onSelectTab(MainTab.SUBSCRIPTIONS) },
+        icon = {
+          Icon(
+            imageVector =
+              if (currentTab == MainTab.SUBSCRIPTIONS) Icons.Filled.Subscriptions
+              else Icons.Outlined.Subscriptions,
+            contentDescription = stringResource(R.string.nav_subscriptions),
+          )
+        },
+        label = { Text(stringResource(R.string.nav_subscriptions), maxLines = 1) },
+        colors = itemColors,
+        modifier = Modifier.testTag("rail_subscriptions"),
+      )
+
+      NavigationRailItem(
+        selected = currentTab == MainTab.YOU,
+        onClick = { onSelectTab(MainTab.YOU) },
+        icon = {
+          Box(
+            modifier =
+              Modifier
+                .size(24.dp)
+                .then(
+                  if (currentTab == MainTab.YOU)
+                    Modifier.border(1.5.dp, fgColor, CircleShape).padding(2.dp)
+                  else Modifier
+                )
+                .clip(CircleShape)
+                .background(StreamRed),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "A",
+              color = Color.White,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        },
+        label = { Text(stringResource(R.string.nav_you), maxLines = 1) },
+        colors = itemColors,
+        modifier = Modifier.testTag("rail_you"),
+      )
+    }
+    Box(modifier = Modifier.width(0.8.dp).fillMaxHeight().background(dividerColor))
   }
 }
 

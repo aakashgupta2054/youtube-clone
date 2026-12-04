@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,9 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -102,18 +109,31 @@ fun SearchScreen(
       "Shorts",
     )
 
-  Column(
+  BoxWithConstraints(
     modifier =
       Modifier
         .fillMaxSize()
         .background(MaterialTheme.colorScheme.background)
         .statusBarsPadding(),
   ) {
-    // Search Bar Row
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val gridColumns =
+      when {
+        maxWidth >= 1080.dp -> 3
+        maxWidth >= 640.dp -> 2
+        else -> 1
+      }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+      // Search Bar Row (centered and bounded on wide screens)
+      Row(
+        modifier =
+          Modifier
+            .widthIn(max = 880.dp)
+            .fillMaxWidth()
+            .align(Alignment.CenterHorizontally)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
       IconButton(onClick = onBack, modifier = Modifier.testTag("search_back_button")) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -221,22 +241,30 @@ fun SearchScreen(
       }
 
       hasSubmittedSearch && searchResults.isNotEmpty() -> {
-        val listState = rememberLazyListState()
-        LaunchedEffect(listState, searchResults.size) {
+        val gridState = rememberLazyGridState()
+        LaunchedEffect(gridState, searchResults.size) {
           snapshotFlow {
-            val info = listState.layoutInfo
+            val info = gridState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             lastVisible to info.totalItemsCount
           }.collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 4) {
+            if (total > 0 && lastVisible >= total - (gridColumns * 3)) {
               onLoadMore()
             }
           }
         }
-        LazyColumn(
-          state = listState,
-          contentPadding = PaddingValues(top = 8.dp, bottom = bottomContentPadding),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(gridColumns),
+          state = gridState,
+          contentPadding =
+            PaddingValues(
+              start = if (gridColumns > 1) 12.dp else 0.dp,
+              end = if (gridColumns > 1) 12.dp else 0.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
+          horizontalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 0.dp),
+          verticalArrangement = Arrangement.spacedBy(if (gridColumns > 1) 12.dp else 2.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
           items(searchResults.distinctBy { it.video.id }, key = { "result_${it.video.id}" }) { video ->
@@ -248,7 +276,7 @@ fun SearchScreen(
             )
           }
           if (isLoadingMore) {
-            item(key = "search_loading_more") {
+            item(key = "search_loading_more", span = { GridItemSpan(maxLineSpan) }) {
               Box(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                 contentAlignment = Alignment.Center,
@@ -297,7 +325,12 @@ fun SearchScreen(
 
         LazyColumn(
           contentPadding = PaddingValues(bottom = bottomContentPadding),
-          modifier = Modifier.fillMaxSize(),
+          modifier =
+            Modifier
+              .widthIn(max = 880.dp)
+              .fillMaxWidth()
+              .fillMaxHeight()
+              .align(Alignment.CenterHorizontally),
         ) {
           items(matchingHistory, key = { "match_history_$it" }) { pastQuery ->
             Row(
@@ -412,7 +445,12 @@ fun SearchScreen(
       else -> {
         LazyColumn(
           contentPadding = PaddingValues(bottom = bottomContentPadding),
-          modifier = Modifier.fillMaxSize(),
+          modifier =
+            Modifier
+              .widthIn(max = 880.dp)
+              .fillMaxWidth()
+              .fillMaxHeight()
+              .align(Alignment.CenterHorizontally),
         ) {
           if (searchHistory.isNotEmpty()) {
             items(searchHistory.distinct(), key = { "history_$it" }) { pastQuery ->
@@ -488,6 +526,7 @@ fun SearchScreen(
           }
         }
       }
+    }
     }
   }
 }

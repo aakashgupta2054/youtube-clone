@@ -59,7 +59,7 @@ fun HomeScreen(
   onExploreClick: () -> Unit,
 ) {
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val isTabletOrWide = maxWidth >= 640.dp
+    val isTabletOrWide = maxWidth >= 600.dp
 
     if (isLoading && videos.isEmpty()) {
       Column(modifier = Modifier.fillMaxSize()) {
@@ -121,7 +121,12 @@ fun HomeScreen(
         }
       }
     } else if (isTabletOrWide) {
-      val columns = if (maxWidth >= 960.dp) 3 else 2
+      val columns =
+        when {
+          maxWidth >= 1240.dp -> 4
+          maxWidth >= 900.dp -> 3
+          else -> 2
+        }
       val gridState = rememberLazyGridState()
       LaunchedEffect(gridState, videos.size) {
         snapshotFlow {

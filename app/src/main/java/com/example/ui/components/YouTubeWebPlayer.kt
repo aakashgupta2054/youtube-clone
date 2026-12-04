@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -23,6 +25,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.PlaybackEngineMode
 import com.example.player.VideoPlayerManager
 
+private class BackgroundAwareWebView(context: Context) : WebView(context) {
+  var keepAliveInBackground: Boolean = true
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    if (keepAliveInBackground && visibility != View.VISIBLE) {
+      super.onWindowVisibilityChanged(View.VISIBLE)
+    } else {
+      super.onWindowVisibilityChanged(visibility)
+    }
+  }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YouTubeWebPlayer(
@@ -32,7 +46,7 @@ fun YouTubeWebPlayer(
   playerManager: VideoPlayerManager,
   modifier: Modifier = Modifier,
 ) {
-  var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var webViewRef by remember { mutableStateOf<BackgroundAwareWebView?>(null) }
   var loadedKey by remember { mutableStateOf<String?>(null) }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -43,17 +57,17 @@ fun YouTubeWebPlayer(
         when {
           cmd == "play" ->
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.playVideo)ytPlayer.playVideo();else{var v=document.querySelector('video');if(v)v.play();}",
+              "window.__stUserPaused=false;if(window.ytPlayer&&ytPlayer.playVideo)ytPlayer.playVideo();else{var v=document.querySelector('video');if(v)v.play();}",
               null,
             )
           cmd == "pause" ->
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.pauseVideo)ytPlayer.pauseVideo();else{var v=document.querySelector('video');if(v)v.pause();}",
+              "window.__stUserPaused=true;if(window.ytPlayer&&ytPlayer.pauseVideo)ytPlayer.pauseVideo();else{var v=document.querySelector('video');if(v)v.pause();}",
               null,
             )
           cmd == "stop" ->
             wv.evaluateJavascript(
-              "if(window.ytPlayer&&ytPlayer.stopVideo)ytPlayer.stopVideo();else{var v=document.querySelector('video');if(v){v.pause();v.src='';}}",
+              "window.__stUserPaused=true;if(window.ytPlayer&&ytPlayer.stopVideo)ytPlayer.stopVideo();else{var v=document.querySelector('video');if(v){v.pause();v.src='';}}",
               null,
             )
           cmd == "mute" ->
@@ -96,6 +110,7 @@ fun YouTubeWebPlayer(
 
   LaunchedEffect(backgroundPlayEnabled, webViewRef) {
     val wv = webViewRef ?: return@LaunchedEffect
+    wv.keepAliveInBackground = backgroundPlayEnabled
     if (backgroundPlayEnabled) {
       wv.evaluateJavascript(
         """
@@ -103,6 +118,9 @@ fun YouTubeWebPlayer(
           try {
             Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
             Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
+            window.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+            document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+            window.addEventListener('pagehide', function(e){ e.stopImmediatePropagation(); }, true);
           } catch(e){}
         })();
         """.trimIndent(),
@@ -113,7 +131,8 @@ fun YouTubeWebPlayer(
 
   AndroidView(
     factory = { context ->
-      WebView(context).apply {
+      BackgroundAwareWebView(context).apply {
+        keepAliveInBackground = backgroundPlayEnabled
         setBackgroundColor(Color.BLACK)
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
@@ -126,7 +145,7 @@ fun YouTubeWebPlayer(
           loadWithOverviewMode = true
           mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
           userAgentString =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
         }
         webChromeClient = WebChromeClient()
         webViewClient =
@@ -136,8 +155,8 @@ fun YouTubeWebPlayer(
               request: WebResourceRequest?,
             ): Boolean {
               val url = request?.url?.toString().orEmpty()
-              // Prevent external YouTube app deep links from hijacking playback
-              if (url.startsWith("intent:") || url.startsWith("vnd.youtube:")) {
+              // Prevent external YouTube app deep links or login redirects from hijacking playback
+              if (url.startsWith("intent:") || url.startsWith("vnd.youtube:") || url.contains("accounts.google.com")) {
                 return true
               }
               return false
@@ -151,23 +170,26 @@ fun YouTubeWebPlayer(
                   try {
                     Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
                     Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
+                    window.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+                    document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
                   } catch(e){}
                   """.trimIndent(),
                   null,
                 )
               }
               if (url?.contains("m.youtube.com/watch") == true) {
-                // Ensure video autoplays & hides sticky app banner in mobile web fallback
+                // Ensure video autoplays & hides sticky app/sign-in banners in mobile web fallback
                 view?.evaluateJavascript(
                   """
                   (function(){
                     var style=document.createElement('style');
-                    style.innerHTML='ytm-mobile-topbar-renderer,.ytm-autonav-bar,ytm-app-banner{display:none!important;}';
+                    style.innerHTML='ytm-mobile-topbar-renderer,.ytm-autonav-bar,ytm-app-banner,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer,tp-yt-paper-dialog,.upsell-dialog{display:none!important;}';
                     document.head.appendChild(style);
-                    var poll=setInterval(function(){
+                    if(window.__stPoll) clearInterval(window.__stPoll);
+                    window.__stPoll=setInterval(function(){
                       var v=document.querySelector('video');
                       if(v){
-                        if(v.paused){try{v.play();}catch(e){}}
+                        if(v.paused && !v.ended && !window.__stUserPaused){try{v.play();}catch(e){}}
                         if(window.AndroidBridge){
                           AndroidBridge.onStateUpdate(!v.paused, v.readyState<3, Math.floor((v.currentTime||0)*1000), Math.floor((v.duration||0)*1000));
                         }
@@ -212,6 +234,7 @@ fun YouTubeWebPlayer(
     },
     update = { webView ->
       webViewRef = webView
+      webView.keepAliveInBackground = backgroundPlayEnabled
       val targetKey = "${engineMode.name}:$videoId"
       if (loadedKey != targetKey) {
         loadedKey = targetKey

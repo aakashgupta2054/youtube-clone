@@ -191,7 +191,7 @@ class PlaybackService : Service() {
       }
     }
 
-    updateSessionAndNotification()
+    updateSessionAndNotification(forceForeground = intent?.action == ACTION_START)
     return START_STICKY
   }
 
@@ -214,7 +214,7 @@ class PlaybackService : Service() {
     super.onDestroy()
   }
 
-  private fun updateSessionAndNotification() {
+  private fun updateSessionAndNotification(forceForeground: Boolean = false) {
     val player = exoPlayer ?: return
     val session = mediaSession ?: return
 
@@ -270,8 +270,8 @@ class PlaybackService : Service() {
         .build()
     )
 
-    val notification = buildNotification(session, isPlaying, artworkBitmap)
-    if (isPlaying || playWhenReady) {
+    val notification = buildNotification(session, isPlaying || forceForeground, artworkBitmap)
+    if (forceForeground || isPlaying || playWhenReady) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(
           NOTIFICATION_ID,

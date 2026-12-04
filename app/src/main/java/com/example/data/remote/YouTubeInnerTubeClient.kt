@@ -10,7 +10,11 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -31,6 +35,7 @@ data class ResolvedStream(
   val videoUrl: String,
   val audioUrl: String? = null,
   val userAgent: String? = null,
+  val isHls: Boolean = false,
 )
 
 data class YouTubeWatchDetails(
@@ -79,8 +84,16 @@ class YouTubeInnerTubeClient {
   private val httpClient =
     OkHttpClient.Builder()
       .cookieJar(cookieJar)
-      .connectTimeout(10, TimeUnit.SECONDS)
-      .readTimeout(14, TimeUnit.SECONDS)
+      .connectTimeout(8, TimeUnit.SECONDS)
+      .readTimeout(12, TimeUnit.SECONDS)
+      .followRedirects(true)
+      .build()
+
+  // Clean cookie-free client with short timeouts for mobile InnerTube & mirror API calls
+  private val mobileApiClient =
+    OkHttpClient.Builder()
+      .connectTimeout(4, TimeUnit.SECONDS)
+      .readTimeout(5, TimeUnit.SECONDS)
       .followRedirects(true)
       .build()
 
@@ -92,10 +105,13 @@ class YouTubeInnerTubeClient {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 
   private val androidVrUserAgent =
-    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
   private val iosUserAgent =
-    "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+  private val androidTestUserAgent =
+    "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip"
 
   private val fallbackInvidiousInstances =
     listOf(
@@ -429,6 +445,14 @@ class YouTubeInnerTubeClient {
     }
 
   suspend fun fetchWatchDetails(youtubeVideoId: String): YouTubeWatchDetails =
+    coroutineScope {
+      val streamDeferred = async { resolvePlayableStream(youtubeVideoId) }
+      val metaDeferred = async { fetchWatchDetailsMetadata(youtubeVideoId) }
+      val meta = metaDeferred.await()
+      meta.copy(resolvedStream = streamDeferred.await())
+    }
+
+  suspend fun fetchWatchDetailsMetadata(youtubeVideoId: String): YouTubeWatchDetails =
     withContext(Dispatchers.IO) {
       var fullDescription: String? = null
       var subscriberCountText: String? = null
@@ -466,15 +490,12 @@ class YouTubeInnerTubeClient {
         }
       }
 
-      // Resolve playable native stream (for full-length ExoPlayer + background audio playback)
-      val resolvedStream = resolvePlayableStream(youtubeVideoId)
-
       YouTubeWatchDetails(
         videoId = youtubeVideoId,
         fullDescription = fullDescription,
         subscriberCountText = subscriberCountText,
         likesEstimate = likesEstimate,
-        resolvedStream = resolvedStream,
+        resolvedStream = null,
         chapters = chapters,
         relatedVideos = relatedVideos.values.toList(),
         relatedChannels = relatedChannels.values.toList(),
@@ -484,182 +505,231 @@ class YouTubeInnerTubeClient {
 
   suspend fun resolvePlayableStream(videoId: String): ResolvedStream? =
     withContext(Dispatchers.IO) {
-      // 1. Try InnerTube ANDROID_VR & IOS with matching headers + visitorData
-      resolveViaInnertube(videoId)?.let { return@withContext it }
+      // 1. Fast parallel InnerTube mobile clients (ANDROID_VR & IOS, no Origin/cookie mismatch)
+      resolveViaInnertubeFast(videoId)?.let { return@withContext it }
 
-      // 2. Try Piped API public instances (bypasses IP-based bot checks!)
-      resolveViaPiped(videoId)?.let { return@withContext it }
+      // 2. Fast parallel Piped & Invidious fallback capped at 5s total
+      withTimeoutOrNull(5_000L) {
+        resolveViaMirrorsParallel(videoId)
+      }
+    }
 
-      // 3. Try Invidious public instances (supports proxied streams via local=true!)
-      resolveViaInvidious(videoId)?.let { return@withContext it }
+  private data class InnertubeClientSpec(
+    val clientName: String,
+    val clientVersion: String,
+    val clientIdHeader: String,
+    val userAgent: String,
+    val isBrowserClient: Boolean = false,
+    val extraFields: JSONObject.() -> Unit,
+  )
 
+  private suspend fun resolveViaInnertubeFast(videoId: String): ResolvedStream? =
+    coroutineScope {
+      val key = cachedInnertubeKey ?: ensureInnertubeKey() ?: return@coroutineScope null
+      val primarySpecs =
+        listOf(
+          InnertubeClientSpec(
+            clientName = "IOS",
+            clientVersion = "20.10.4",
+            clientIdHeader = "5",
+            userAgent = iosUserAgent,
+            extraFields = {
+              put("deviceMake", "Apple")
+              put("deviceModel", "iPhone16,2")
+              put("osName", "iPhone")
+              put("osVersion", "18.3.2.22D82")
+            },
+          ),
+          InnertubeClientSpec(
+            clientName = "ANDROID_VR",
+            clientVersion = "1.62.27",
+            clientIdHeader = "28",
+            userAgent = androidVrUserAgent,
+            extraFields = {
+              put("deviceMake", "Oculus")
+              put("deviceModel", "Quest 3")
+              put("osName", "Android")
+              put("osVersion", "12L")
+              put("androidSdkVersion", 32)
+            },
+          ),
+        )
+
+      val results =
+        primarySpecs.map { spec ->
+          async { queryInnertubeClient(videoId, key, spec) }
+        }.awaitAll()
+      results.firstOrNull { it != null }?.let { return@coroutineScope it }
+
+      // Secondary InnerTube fallbacks
+      val fallbackSpecs =
+        listOf(
+          InnertubeClientSpec(
+            clientName = "ANDROID_TESTSUITE",
+            clientVersion = "1.9",
+            clientIdHeader = "30",
+            userAgent = androidTestUserAgent,
+            extraFields = {
+              put("osName", "Android")
+              put("osVersion", "11")
+              put("androidSdkVersion", 30)
+            },
+          ),
+          InnertubeClientSpec(
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            clientIdHeader = "85",
+            userAgent = desktopUserAgent,
+            isBrowserClient = true,
+            extraFields = {},
+          ),
+        )
+      for (spec in fallbackSpecs) {
+        queryInnertubeClient(videoId, key, spec)?.let { return@coroutineScope it }
+      }
       null
     }
 
-  private fun resolveViaInnertube(videoId: String): ResolvedStream? {
-    val key = cachedInnertubeKey ?: ensureInnertubeKey() ?: return null
-    val visitor = cachedVisitorData
+  private fun queryInnertubeClient(
+    videoId: String,
+    key: String,
+    spec: InnertubeClientSpec,
+  ): ResolvedStream? {
+    val gl = Locale.getDefault().country.ifBlank { "US" }
+    val clientJson =
+      JSONObject()
+        .put("clientName", spec.clientName)
+        .put("clientVersion", spec.clientVersion)
+        .put("hl", "en")
+        .put("gl", gl)
+        .apply { spec.extraFields(this) }
 
-    data class ClientSpec(
-      val clientName: String,
-      val clientVersion: String,
-      val clientIdHeader: String,
-      val userAgent: String,
-      val extraFields: JSONObject.() -> Unit,
-    )
-
-    val specs =
-      listOf(
-        ClientSpec(
-          clientName = "ANDROID_VR",
-          clientVersion = "1.60.19",
-          clientIdHeader = "28",
-          userAgent = androidVrUserAgent,
-          extraFields = {
-            put("deviceMake", "Oculus")
-            put("deviceModel", "Quest 3")
-            put("androidSdkVersion", 32)
-          },
-        ),
-        ClientSpec(
-          clientName = "IOS",
-          clientVersion = "19.45.4",
-          clientIdHeader = "5",
-          userAgent = iosUserAgent,
-          extraFields = {
-            put("deviceMake", "Apple")
-            put("deviceModel", "iPhone16,2")
-            put("osName", "iPhone")
-            put("osVersion", "18.1.0.22B83")
-          },
-        ),
-        ClientSpec(
-          clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-          clientVersion = "2.0",
-          clientIdHeader = "85",
-          userAgent = desktopUserAgent,
-          extraFields = {},
-        ),
-      )
-
-    for (spec in specs) {
-      val clientJson =
-        JSONObject()
-          .put("clientName", spec.clientName)
-          .put("clientVersion", spec.clientVersion)
-          .put("hl", "en")
-          .put("gl", "US")
-          .apply {
-            if (!visitor.isNullOrBlank()) put("visitorData", visitor)
-            spec.extraFields(this)
-          }
-
-      val payload =
-        JSONObject()
-          .put(
-            "context",
-            JSONObject()
-              .put("client", clientJson)
-              .apply {
-                if (spec.clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER") {
-                  put(
-                    "thirdParty",
-                    JSONObject().put("embedUrl", "https://www.youtube.com/watch?v=$videoId"),
-                  )
-                }
-              },
-          )
-          .put("videoId", videoId)
-          .put("contentCheckOk", true)
-          .put("racyCheckOk", true)
-
-      val headers =
-        mutableMapOf(
-          "User-Agent" to spec.userAgent,
-          "X-YouTube-Client-Name" to spec.clientIdHeader,
-          "X-YouTube-Client-Version" to spec.clientVersion,
-          "Origin" to "https://www.youtube.com",
+    val payload =
+      JSONObject()
+        .put(
+          "context",
+          JSONObject()
+            .put("client", clientJson)
+            .apply {
+              if (spec.clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER") {
+                put(
+                  "thirdParty",
+                  JSONObject().put("embedUrl", "https://www.youtube.com/watch?v=$videoId"),
+                )
+              }
+            },
         )
-      if (!visitor.isNullOrBlank()) {
-        headers["X-Goog-Visitor-Id"] = visitor
+        .put("videoId", videoId)
+        .put("contentCheckOk", true)
+        .put("racyCheckOk", true)
+
+    val headers =
+      mutableMapOf(
+        "User-Agent" to spec.userAgent,
+        "X-YouTube-Client-Name" to spec.clientIdHeader,
+        "X-YouTube-Client-Version" to spec.clientVersion,
+      )
+    if (spec.isBrowserClient) {
+      headers["Origin"] = "https://www.youtube.com"
+    }
+
+    val resp =
+      postJson(
+        url = "https://www.youtube.com/youtubei/v1/player?key=$key",
+        jsonBody = payload,
+        extraHeaders = headers,
+        useCookieJar = spec.isBrowserClient,
+      ) ?: return null
+
+    val status = resp.optJSONObject("playabilityStatus")?.optString("status")
+    if (status != "OK") return null
+
+    val streamingData = resp.optJSONObject("streamingData") ?: return null
+
+    // 1. Check progressive muxed formats first (fastest start, single URL)
+    val formats = streamingData.optJSONArray("formats")
+    if (formats != null) {
+      var best360: String? = null
+      for (i in 0 until formats.length()) {
+        val f = formats.optJSONObject(i) ?: continue
+        val url = f.optString("url")
+        if (!url.startsWith("https://")) continue
+        val itag = f.optInt("itag", 0)
+        if (itag == 22 || f.optInt("height", 0) >= 720) {
+          return ResolvedStream(videoUrl = url, userAgent = spec.userAgent)
+        }
+        if (itag == 18 || best360 == null) best360 = url
       }
-
-      val resp = postJson("https://www.youtube.com/youtubei/v1/player?key=$key", payload, headers)
-        ?: continue
-      val status = resp.optJSONObject("playabilityStatus")?.optString("status")
-      if (status != "OK") continue
-
-      val streamingData = resp.optJSONObject("streamingData") ?: continue
-
-      // Check progressive muxed formats first (fastest start, single URL)
-      val formats = streamingData.optJSONArray("formats")
-      if (formats != null) {
-        var best360: String? = null
-        for (i in 0 until formats.length()) {
-          val f = formats.optJSONObject(i) ?: continue
-          val url = f.optString("url")
-          if (!url.startsWith("https://")) continue
-          val itag = f.optInt("itag", 0)
-          if (itag == 22 || f.optInt("height", 0) >= 720) {
-            return ResolvedStream(videoUrl = url, userAgent = spec.userAgent)
-          }
-          if (itag == 18 || best360 == null) best360 = url
-        }
-        if (best360 != null) {
-          return ResolvedStream(videoUrl = best360, userAgent = spec.userAgent)
-        }
-      }
-
-      // Check adaptiveFormats (pair <=1080p MP4 video + M4A audio via ExoPlayer MergingMediaSource)
-      val adaptive = streamingData.optJSONArray("adaptiveFormats")
-      if (adaptive != null) {
-        var bestVideoUrl: String? = null
-        var bestHeight = 0
-        var bestAudioUrl: String? = null
-        var bestBitrate = 0
-
-        for (i in 0 until adaptive.length()) {
-          val f = adaptive.optJSONObject(i) ?: continue
-          val url = f.optString("url")
-          if (!url.startsWith("https://")) continue
-          val mime = f.optString("mimeType")
-          if (mime.startsWith("video/mp4")) {
-            val h = f.optInt("height", 0)
-            if (h in 1..1080 && h > bestHeight) {
-              bestHeight = h
-              bestVideoUrl = url
-            }
-          } else if (mime.startsWith("audio/mp4")) {
-            val br = f.optInt("bitrate", 0)
-            if (br > bestBitrate) {
-              bestBitrate = br
-              bestAudioUrl = url
-            }
-          }
-        }
-        if (bestVideoUrl != null && bestAudioUrl != null) {
-          return ResolvedStream(
-            videoUrl = bestVideoUrl,
-            audioUrl = bestAudioUrl,
-            userAgent = spec.userAgent,
-          )
-        }
+      if (best360 != null) {
+        return ResolvedStream(videoUrl = best360, userAgent = spec.userAgent)
       }
     }
+
+    // 2. Check adaptiveFormats (pair <=1080p MP4 video + M4A audio via ExoPlayer MergingMediaSource)
+    val adaptive = streamingData.optJSONArray("adaptiveFormats")
+    if (adaptive != null) {
+      var bestVideoUrl: String? = null
+      var bestHeight = 0
+      var bestAudioUrl: String? = null
+      var bestBitrate = 0
+
+      for (i in 0 until adaptive.length()) {
+        val f = adaptive.optJSONObject(i) ?: continue
+        val url = f.optString("url")
+        if (!url.startsWith("https://")) continue
+        val mime = f.optString("mimeType")
+        if (mime.startsWith("video/mp4")) {
+          val h = f.optInt("height", 0)
+          if (h in 1..1080 && h > bestHeight) {
+            bestHeight = h
+            bestVideoUrl = url
+          }
+        } else if (mime.startsWith("audio/mp4")) {
+          val br = f.optInt("bitrate", 0)
+          if (br > bestBitrate) {
+            bestBitrate = br
+            bestAudioUrl = url
+          }
+        }
+      }
+      if (bestVideoUrl != null && bestAudioUrl != null) {
+        return ResolvedStream(
+          videoUrl = bestVideoUrl,
+          audioUrl = bestAudioUrl,
+          userAgent = spec.userAgent,
+        )
+      }
+    }
+
+    // 3. Check HLS manifest (used heavily by IOS client — plays natively in ExoPlayer HlsMediaSource)
+    val hlsUrl = streamingData.optString("hlsManifestUrl")
+    if (hlsUrl.startsWith("https://")) {
+      return ResolvedStream(videoUrl = hlsUrl, userAgent = spec.userAgent, isHls = true)
+    }
+
     return null
   }
 
-  private fun resolveViaPiped(videoId: String): ResolvedStream? {
-    for (base in fallbackPipedInstances) {
-      val text = fetchText("$base/streams/$videoId") ?: continue
-      val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
-      val videoStreams = json.optJSONArray("videoStreams") ?: continue
-      val audioStreams = json.optJSONArray("audioStreams")
+  private suspend fun resolveViaMirrorsParallel(videoId: String): ResolvedStream? =
+    coroutineScope {
+      val pipedTasks = fallbackPipedInstances.map { base -> async { resolveSinglePiped(base, videoId) } }
+      val invTasks = fallbackInvidiousInstances.take(3).map { base -> async { resolveSingleInvidious(base, videoId) } }
+      val all = (pipedTasks + invTasks).awaitAll()
+      all.firstOrNull { it != null }
+    }
 
-      var bestMuxedUrl: String? = null
-      var bestAdaptiveVideo: String? = null
-      var bestHeight = 0
+  private fun resolveSinglePiped(base: String, videoId: String): ResolvedStream? {
+    val text = fetchFastText("$base/streams/$videoId") ?: return null
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
 
+    val videoStreams = json.optJSONArray("videoStreams")
+    val audioStreams = json.optJSONArray("audioStreams")
+
+    var bestMuxedUrl: String? = null
+    var bestAdaptiveVideo: String? = null
+    var bestHeight = 0
+
+    if (videoStreams != null) {
       for (i in 0 until videoStreams.length()) {
         val vs = videoStreams.optJSONObject(i) ?: continue
         val url = vs.optString("url")
@@ -675,37 +745,41 @@ class YouTubeInnerTubeClient {
           bestAdaptiveVideo = url
         }
       }
+    }
 
-      if (bestAdaptiveVideo != null && audioStreams != null) {
-        var bestAudio: String? = null
-        var bestBr = 0
-        for (i in 0 until audioStreams.length()) {
-          val a = audioStreams.optJSONObject(i) ?: continue
-          val url = a.optString("url")
-          val mime = a.optString("mimeType")
-          val br = a.optInt("bitrate", 0)
-          if (url.startsWith("https://") && mime.contains("mp4") && br > bestBr) {
-            bestBr = br
-            bestAudio = url
-          }
-        }
-        if (bestAudio != null) {
-          return ResolvedStream(videoUrl = bestAdaptiveVideo, audioUrl = bestAudio)
+    if (bestAdaptiveVideo != null && audioStreams != null) {
+      var bestAudio: String? = null
+      var bestBr = 0
+      for (i in 0 until audioStreams.length()) {
+        val a = audioStreams.optJSONObject(i) ?: continue
+        val url = a.optString("url")
+        val mime = a.optString("mimeType")
+        val br = a.optInt("bitrate", 0)
+        if (url.startsWith("https://") && mime.contains("mp4") && br > bestBr) {
+          bestBr = br
+          bestAudio = url
         }
       }
+      if (bestAudio != null) {
+        return ResolvedStream(videoUrl = bestAdaptiveVideo, audioUrl = bestAudio)
+      }
+    }
 
-      if (bestMuxedUrl != null) return ResolvedStream(videoUrl = bestMuxedUrl)
+    if (bestMuxedUrl != null) return ResolvedStream(videoUrl = bestMuxedUrl)
+
+    val hls = json.optString("hls")
+    if (hls.startsWith("https://")) {
+      return ResolvedStream(videoUrl = hls, isHls = true)
     }
     return null
   }
 
-  private fun resolveViaInvidious(videoId: String): ResolvedStream? {
-    val instances = getInvidiousInstances()
-    for (base in instances) {
-      val text = fetchText("$base/api/v1/videos/$videoId?local=true") ?: continue
-      val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
-      val formats = json.optJSONArray("formatStreams") ?: continue
-      var bestUrl: String? = null
+  private fun resolveSingleInvidious(base: String, videoId: String): ResolvedStream? {
+    val text = fetchFastText("$base/api/v1/videos/$videoId?local=true") ?: return null
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    val formats = json.optJSONArray("formatStreams")
+    var bestUrl: String? = null
+    if (formats != null) {
       for (i in 0 until formats.length()) {
         val f = formats.optJSONObject(i) ?: continue
         val url = f.optString("url")
@@ -716,7 +790,13 @@ class YouTubeInnerTubeClient {
         if (quality.contains("720")) return ResolvedStream(videoUrl = fullUrl)
         if (bestUrl == null) bestUrl = fullUrl
       }
-      if (bestUrl != null) return ResolvedStream(videoUrl = bestUrl)
+    }
+    if (bestUrl != null) return ResolvedStream(videoUrl = bestUrl)
+
+    val hlsUrl = json.optString("hlsUrl")
+    if (hlsUrl.startsWith("https://") || hlsUrl.startsWith("/")) {
+      val fullHls = if (hlsUrl.startsWith("/")) "$base$hlsUrl" else hlsUrl
+      return ResolvedStream(videoUrl = fullHls, isHls = true)
     }
     return null
   }
@@ -1383,6 +1463,21 @@ class YouTubeInnerTubeClient {
     else String.format(Locale.US, "%d:%02d", m, s)
   }
 
+  private fun fetchFastText(url: String): String? {
+    return runCatching {
+      val request =
+        Request.Builder()
+          .url(url)
+          .header("User-Agent", desktopUserAgent)
+          .header("Accept-Language", "en-US,en;q=0.9")
+          .build()
+      mobileApiClient.newCall(request).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        resp.body?.string()
+      }
+    }.getOrNull()
+  }
+
   private fun fetchText(url: String): String? {
     return runCatching {
       val request =
@@ -1402,6 +1497,7 @@ class YouTubeInnerTubeClient {
     url: String,
     jsonBody: JSONObject,
     extraHeaders: Map<String, String> = emptyMap(),
+    useCookieJar: Boolean = true,
   ): JSONObject? {
     return runCatching {
       val mediaType = "application/json; charset=utf-8".toMediaType()
@@ -1414,7 +1510,8 @@ class YouTubeInnerTubeClient {
         builder.header("User-Agent", desktopUserAgent)
       }
       extraHeaders.forEach { (k, v) -> builder.header(k, v) }
-      httpClient.newCall(builder.build()).execute().use { resp ->
+      val client = if (useCookieJar) httpClient else mobileApiClient
+      client.newCall(builder.build()).execute().use { resp ->
         if (!resp.isSuccessful) return@use null
         val text = resp.body?.string() ?: return@use null
         JSONObject(text)

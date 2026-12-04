@@ -16,7 +16,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -58,6 +61,7 @@ import com.example.ui.components.DescriptionBottomSheet
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.PlaybackSettingsSheet
 import com.example.ui.components.StreamTubeBottomNav
+import com.example.ui.components.StreamTubeNavigationRail
 import com.example.ui.components.StreamTubeTopBar
 import com.example.ui.components.ThemePickerSheet
 import com.example.ui.components.VideoOptionsBottomSheet
@@ -193,9 +197,13 @@ fun StreamTubeApp(
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
-  LaunchedEffect(playbackState.isPlaying, uiState.backgroundPlayEnabled) {
+  LaunchedEffect(
+    playbackState.isPlaying,
+    playbackState.isBuffering,
+    uiState.backgroundPlayEnabled,
+  ) {
     if (
-      playbackState.isPlaying &&
+      (playbackState.isPlaying || playbackState.isBuffering) &&
         uiState.backgroundPlayEnabled &&
         !askedNotificationPermission &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -229,35 +237,50 @@ fun StreamTubeApp(
   val hasMiniPlayer = uiState.playerDisplayMode == PlayerDisplayMode.MINI && uiState.activeVideo != null
   val isExpandedPlayer =
     uiState.playerDisplayMode == PlayerDisplayMode.EXPANDED && uiState.activeVideo != null
-  val bottomContentPadding = if (hasMiniPlayer) 144.dp else 82.dp
 
-  Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-    // Primary Shell (Top Bar + Active Tab + Bottom Bar + Miniplayer)
-    Column(modifier = Modifier.fillMaxSize()) {
-      val showMainTopBar =
-        !uiState.isSearchOpen &&
-          uiState.activeChannelId == null &&
-          uiState.activePlaylist == null &&
-          uiState.currentTab != MainTab.SHORTS
-
-      if (showMainTopBar) {
-        StreamTubeTopBar(
-          unreadNotifications = uiState.unreadNotificationCount,
-          isIncognito = uiState.incognitoEnabled,
-          onCastClick = { showCastSheet = true },
-          onNotificationsClick = {
-            viewModel.markNotificationsRead()
-            showNotificationsSheet = true
-          },
-          onSearchClick = { viewModel.openSearch() },
-          onLogoClick = {
-            viewModel.selectTab(MainTab.HOME)
-            viewModel.selectCategory("All")
-          },
-        )
+  BoxWithConstraints(
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+  ) {
+    val isWideShell = maxWidth >= 600.dp
+    val bottomContentPadding =
+      when {
+        hasMiniPlayer && isWideShell -> 84.dp
+        hasMiniPlayer -> 144.dp
+        isWideShell -> 24.dp
+        else -> 82.dp
       }
+    val isShortsDarkChrome =
+      uiState.currentTab == MainTab.SHORTS &&
+        !uiState.isSearchOpen &&
+        uiState.activeChannelId == null &&
+        uiState.activePlaylist == null
 
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    val shellContent: @Composable (Modifier) -> Unit = { shellModifier ->
+      Column(modifier = shellModifier) {
+        val showMainTopBar =
+          !uiState.isSearchOpen &&
+            uiState.activeChannelId == null &&
+            uiState.activePlaylist == null &&
+            uiState.currentTab != MainTab.SHORTS
+
+        if (showMainTopBar) {
+          StreamTubeTopBar(
+            unreadNotifications = uiState.unreadNotificationCount,
+            isIncognito = uiState.incognitoEnabled,
+            onCastClick = { showCastSheet = true },
+            onNotificationsClick = {
+              viewModel.markNotificationsRead()
+              showNotificationsSheet = true
+            },
+            onSearchClick = { viewModel.openSearch() },
+            onLogoClick = {
+              viewModel.selectTab(MainTab.HOME)
+              viewModel.selectCategory("All")
+            },
+          )
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when {
           uiState.isSearchOpen -> {
             SearchScreen(
@@ -399,31 +422,45 @@ fun StreamTubeApp(
             }
           }
         }
-      }
+        }
 
-      // Docked Miniplayer + Bottom Navigation Bar
-      if (hasMiniPlayer) {
-        uiState.activeVideo?.let { active ->
-          MiniPlayerBar(
-            videoState = active,
-            playbackState = playbackState,
-            playerSurface = sharedVideoSurface,
-            onExpand = viewModel::expandPlayer,
-            onTogglePlayPause = viewModel.playerManager::togglePlayPause,
-            onClose = viewModel::closePlayer,
+        // Docked Miniplayer + Bottom Navigation Bar (compact)
+        if (hasMiniPlayer) {
+          uiState.activeVideo?.let { active ->
+            MiniPlayerBar(
+              videoState = active,
+              playbackState = playbackState,
+              playerSurface = sharedVideoSurface,
+              onExpand = viewModel::expandPlayer,
+              onTogglePlayPause = viewModel.playerManager::togglePlayPause,
+              onClose = viewModel::closePlayer,
+            )
+          }
+        }
+
+        if (!isWideShell) {
+          StreamTubeBottomNav(
+            currentTab = uiState.currentTab,
+            isDarkOverlay = isShortsDarkChrome,
+            onSelectTab = viewModel::selectTab,
+            onCreateClick = { showCreateSheet = true },
           )
         }
       }
+    }
 
-      StreamTubeBottomNav(
-        currentTab = uiState.currentTab,
-        isDarkOverlay = uiState.currentTab == MainTab.SHORTS &&
-          !uiState.isSearchOpen &&
-          uiState.activeChannelId == null &&
-          uiState.activePlaylist == null,
-        onSelectTab = viewModel::selectTab,
-        onCreateClick = { showCreateSheet = true },
-      )
+    if (isWideShell) {
+      Row(modifier = Modifier.fillMaxSize()) {
+        StreamTubeNavigationRail(
+          currentTab = uiState.currentTab,
+          isDarkOverlay = isShortsDarkChrome,
+          onSelectTab = viewModel::selectTab,
+          onCreateClick = { showCreateSheet = true },
+        )
+        shellContent(Modifier.weight(1f).fillMaxHeight())
+      }
+    } else {
+      shellContent(Modifier.fillMaxSize())
     }
 
     // Expanded Full Watch Player Overlay
@@ -473,7 +510,15 @@ fun StreamTubeApp(
         Modifier
           .align(Alignment.BottomCenter)
           .navigationBarsPadding()
-          .padding(bottom = if (hasMiniPlayer) 132.dp else 70.dp),
+          .padding(
+            bottom =
+              when {
+                hasMiniPlayer && isWideShell -> 76.dp
+                hasMiniPlayer -> 132.dp
+                isWideShell -> 20.dp
+                else -> 70.dp
+              }
+          ),
     )
 
     // Bottom Sheets

@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -67,6 +69,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -166,7 +169,9 @@ fun ExpandedWatchPlayerScreen(
     }
   }
 
-  Column(
+  val isMobileWebMode = playbackState.engineMode == PlaybackEngineMode.YOUTUBE_MOBILE_WEB
+
+  BoxWithConstraints(
     modifier =
       Modifier
         .fillMaxSize()
@@ -175,38 +180,37 @@ fun ExpandedWatchPlayerScreen(
           else MaterialTheme.colorScheme.background
         ),
   ) {
-    val isMobileWebMode = playbackState.engineMode == PlaybackEngineMode.YOUTUBE_MOBILE_WEB
+    val useTwoPaneWatch =
+      !isFullscreen && (maxWidth >= 840.dp || (maxWidth >= 600.dp && maxWidth > maxHeight))
+    val isTallPane = maxHeight >= 540.dp
+    val isCompactWidth = maxWidth < 360.dp
 
-    // Player Surface Box (16:9 or Fullscreen)
-    Box(
-      modifier =
-        Modifier
-          .then(
-            if (isFullscreen) Modifier.fillMaxSize()
-            else Modifier.fillMaxWidth().statusBarsPadding().aspectRatio(16f / 9f)
-          )
-          .background(Color.Black)
-          .then(
-            if (!isMobileWebMode) {
-              Modifier.pointerInput(video.id) {
-                detectTapGestures(
-                  onTap = { showControls = !showControls },
-                  onDoubleTap = { offset ->
-                    if (offset.x < size.width / 2f) {
-                      onSeekBy(-10_000L)
-                      seekFeedbackText = "-10s"
-                    } else {
-                      onSeekBy(10_000L)
-                      seekFeedbackText = "+10s"
-                    }
-                  },
-                )
+    val renderPlayerBox: @Composable (Modifier) -> Unit = { boxModifier ->
+      Box(
+        modifier =
+          boxModifier
+            .background(Color.Black)
+            .then(
+              if (!isMobileWebMode) {
+                Modifier.pointerInput(video.id) {
+                  detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { offset ->
+                      if (offset.x < size.width / 2f) {
+                        onSeekBy(-10_000L)
+                        seekFeedbackText = "-10s"
+                      } else {
+                        onSeekBy(10_000L)
+                        seekFeedbackText = "+10s"
+                      }
+                    },
+                  )
+                }
+              } else {
+                Modifier
               }
-            } else {
-              Modifier
-            }
-          ),
-    ) {
+            ),
+      ) {
       // Thumbnail shown seamlessly until first video frame renders
       if (!playbackState.hasRenderedFirstFrame) {
         val watchThumb = video.thumbnailUrl ?: video.userMediaUri
@@ -406,7 +410,7 @@ fun ExpandedWatchPlayerScreen(
           Row(
             modifier = Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 16.dp else 28.dp),
           ) {
             IconButton(
               onClick = {
@@ -419,14 +423,14 @@ fun ExpandedWatchPlayerScreen(
                 imageVector = Icons.Default.FastRewind,
                 contentDescription = "Rewind 10 seconds",
                 tint = Color.White,
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(if (isCompactWidth) 26.dp else 30.dp),
               )
             }
 
             Box(
               modifier =
                 Modifier
-                  .size(58.dp)
+                  .size(if (isCompactWidth) 50.dp else 58.dp)
                   .clip(CircleShape)
                   .background(Color.Black.copy(alpha = 0.55f))
                   .clickable(onClick = onTogglePlayPause)
@@ -517,27 +521,20 @@ fun ExpandedWatchPlayerScreen(
           }
         }
       }
+      }
     }
 
-    // Watch Details + Up Next (Hidden in fullscreen)
-    if (!isFullscreen) {
-      LazyColumn(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors =
-                  listOf(
-                    Color(video.accentColorHex).copy(alpha = 0.14f),
-                    MaterialTheme.colorScheme.background,
-                    MaterialTheme.colorScheme.background,
-                  )
-              )
-            )
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-      ) {
+    val watchDetailsBackground =
+      Brush.verticalGradient(
+        colors =
+          listOf(
+            Color(video.accentColorHex).copy(alpha = 0.14f),
+            MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.background,
+          )
+      )
+
+    val addWatchDetailsItems: LazyListScope.() -> Unit = {
         // Title & Metadata (tappable to open description sheet)
         item(key = "watch_header") {
           Column(
@@ -798,7 +795,9 @@ fun ExpandedWatchPlayerScreen(
             }
           }
         }
+    }
 
+    val addUpNextItems: LazyListScope.() -> Unit = {
         item(key = "up_next_header") {
           Text(
             text = stringResource(R.string.up_next),
@@ -814,6 +813,66 @@ fun ExpandedWatchPlayerScreen(
             onChannelClick = { onChannelClick(related.channel.id) },
             onMoreClick = { onMoreClick(related) },
           )
+        }
+    }
+
+    when {
+      isFullscreen -> {
+        renderPlayerBox(Modifier.fillMaxSize())
+      }
+      useTwoPaneWatch -> {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .background(MaterialTheme.colorScheme.background)
+              .statusBarsPadding()
+              .navigationBarsPadding(),
+        ) {
+          Column(modifier = Modifier.weight(1.35f).fillMaxHeight()) {
+            if (isTallPane) {
+              renderPlayerBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+              LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().background(watchDetailsBackground),
+                contentPadding = PaddingValues(bottom = 24.dp),
+              ) {
+                addWatchDetailsItems()
+              }
+            } else {
+              LazyColumn(
+                modifier = Modifier.fillMaxSize().background(watchDetailsBackground),
+                contentPadding = PaddingValues(bottom = 24.dp),
+              ) {
+                item(key = "watch_player_inline") {
+                  renderPlayerBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                }
+                addWatchDetailsItems()
+              }
+            }
+          }
+          VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+          ) {
+            addUpNextItems()
+          }
+        }
+      }
+      else -> {
+        Column(modifier = Modifier.fillMaxSize()) {
+          renderPlayerBox(Modifier.fillMaxWidth().statusBarsPadding().aspectRatio(16f / 9f))
+          LazyColumn(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .background(watchDetailsBackground)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+          ) {
+            addWatchDetailsItems()
+            addUpNextItems()
+          }
         }
       }
     }
