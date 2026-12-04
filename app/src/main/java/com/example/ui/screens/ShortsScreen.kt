@@ -367,28 +367,46 @@ fun ShortsScreen(
               }
             }
 
-            // Center Play/Pause tap feedback
-            androidx.compose.animation.AnimatedVisibility(
-              visible = showPlayFeedback || !playbackState.isPlaying,
-              enter = fadeIn(),
-              exit = fadeOut(),
-              modifier = Modifier.align(Alignment.Center),
-            ) {
+            // Center Buffering or Play/Pause tap feedback
+            if (isSettledActivePage && playbackState.isBuffering && !playbackState.hasRenderedFirstFrame) {
               Box(
                 modifier =
                   Modifier
-                    .size(68.dp)
+                    .align(Alignment.Center)
+                    .size(64.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center,
               ) {
-                Icon(
-                  imageVector =
-                    if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                  contentDescription = null,
-                  tint = Color.White,
-                  modifier = Modifier.size(38.dp),
+                androidx.compose.material3.CircularProgressIndicator(
+                  color = Color.White,
+                  strokeWidth = 2.5.dp,
+                  modifier = Modifier.size(30.dp),
                 )
+              }
+            } else {
+              androidx.compose.animation.AnimatedVisibility(
+                visible = showPlayFeedback || !playbackState.isPlaying,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center),
+              ) {
+                Box(
+                  modifier =
+                    Modifier
+                      .size(68.dp)
+                      .clip(CircleShape)
+                      .background(Color.Black.copy(alpha = 0.55f)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector =
+                      if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp),
+                  )
+                }
               }
             }
 

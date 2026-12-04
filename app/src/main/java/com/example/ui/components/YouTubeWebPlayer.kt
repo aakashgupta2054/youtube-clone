@@ -130,6 +130,15 @@ fun YouTubeWebPlayer(
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(this, true)
+        cm.setCookie(
+          "https://.youtube.com",
+          "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiA_LyaBg; Domain=.youtube.com; Path=/; Secure",
+        )
+        cm.setCookie(
+          "https://.youtube.com",
+          "PREF=f6=400&hl=en&autoplay=1; Domain=.youtube.com; Path=/; Secure",
+        )
+        cm.flush()
         settings.apply {
           javaScriptEnabled = true
           domStorageEnabled = true
@@ -166,7 +175,16 @@ fun YouTubeWebPlayer(
                 injectBackgroundKeepAliveJs(wv)
               }
               injectPlayerFitCssJs(wv, fillViewport)
-              if (url?.contains("m.youtube.com/watch") == true || url?.contains("m.youtube.com/shorts") == true) {
+              if (url?.contains("youtube.com") == true || url?.contains("youtu.be") == true) {
+                injectMobileWatchControlLoopJs(wv)
+              }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+              super.doUpdateVisitedHistory(view, url, isReload)
+              val wv = view ?: return
+              injectPlayerFitCssJs(wv, fillViewport)
+              if (url?.contains("youtube.com") == true || url?.contains("youtu.be") == true) {
                 injectMobileWatchControlLoopJs(wv)
               }
             }
@@ -263,19 +281,23 @@ private fun injectPlayerFitCssJs(webView: WebView, fillViewport: Boolean) {
         (document.head||document.documentElement).appendChild(s);
       }
       s.textContent=
-        'html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}'+
-        'ytm-mobile-topbar-renderer,#below,ytm-watch-next-secondary-results-renderer,ytm-item-section-renderer,.ytm-autonav-bar,ytm-autonav-bar,'+
-        'ytm-engagement-panel-section-list-renderer,ytm-app-banner,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer,tp-yt-paper-dialog,'+
+        'html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}'+
+        'ytm-mobile-topbar-renderer,ytm-app-banner,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer,tp-yt-paper-dialog,'+
         '.upsell-dialog,.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-ad-image-overlay,ytm-promoted-sparkles-web-renderer,'+
         'ytm-companion-ad-renderer,ytm-ad-slot-renderer,#player-ads,ytm-promoted-video-renderer,.ytp-autonav-endscreen-countdown-overlay,'+
         '.ytp-ce-element,.ytp-pause-overlay,.ytp-chrome-top,.ytp-show-cards-title{display:none!important;}'+
-        '#player-container-id,.player-container,ytm-player,#movie_player,.html5-video-player{'+
-          'position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;'+
-          'width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;'+
-          'margin:0!important;padding:0!important;background:#000!important;z-index:999999!important;'+
+        '#player-container-id,ytm-player{'+
+          'position:fixed!important;inset:0!important;top:0!important;left:0!important;right:0!important;bottom:0!important;'+
+          'width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;'+
+          'margin:0!important;padding:0!important;background:#000!important;z-index:9999!important;'+
         '}'+
-        '.html5-video-container{position:absolute!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;}'+
-        'video.html5-main-video,video{position:absolute!important;top:0!important;left:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:$fitMode!important;transform:none!important;}';
+        '#movie_player,.html5-video-player,.html5-video-container{'+
+          'position:relative!important;width:100%!important;height:100%!important;background:#000!important;'+
+        '}'+
+        'video.html5-main-video,video{'+
+          'position:absolute!important;top:0!important;left:0!important;width:100%!important;height:100%!important;'+
+          'max-width:100%!important;max-height:100%!important;object-fit:$fitMode!important;'+
+        '}';
     })();
     """.trimIndent(),
     null,
@@ -289,11 +311,20 @@ private fun injectMobileWatchControlLoopJs(webView: WebView) {
       if(window.__stPoll) clearInterval(window.__stPoll);
       window.__stEndedSent=false;
       window.__stFirstFrameSent=false;
+      window.__stAutoMuteTried=false;
       window.__stPoll=setInterval(function(){
+        var consentBtn=document.querySelector('form[action*="consent"] button, button[aria-label*="Reject all"], button[aria-label*="Accept all"]');
+        if(consentBtn){
+          try{ consentBtn.click(); }catch(e){}
+        }
         var skipSelectors='.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,button[id^="skip-button"],.ytp-ad-skip-button-container button,.ytp-ad-overlay-close-button';
         var skipBtns=document.querySelectorAll(skipSelectors);
         for(var i=0;i<skipBtns.length;i++){
           try{ skipBtns[i].click(); }catch(e){}
+        }
+        var unmuteBtn=document.querySelector('.ytp-unmute');
+        if(unmuteBtn && unmuteBtn.offsetParent!==null && !window.__stUserMuted){
+          try{ unmuteBtn.click(); }catch(e){}
         }
         var p=document.querySelector('#movie_player,.html5-video-player');
         var isAd=!!(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));
@@ -309,6 +340,9 @@ private fun injectMobileWatchControlLoopJs(webView: WebView) {
               }
             }catch(e){}
           }
+          if(window.AndroidBridge){
+            AndroidBridge.onStateUpdate(true, true, 0, 0);
+          }
           return;
         }
         if(window.__stAdMuted && !window.__stUserMuted){
@@ -320,12 +354,24 @@ private fun injectMobileWatchControlLoopJs(webView: WebView) {
         }
         if(v.paused && !v.ended && !window.__stUserPaused){
           try{
-            var playBtn=document.querySelector('.ytp-large-play-button');
+            var playBtn=document.querySelector('.ytp-large-play-button, .ytp-play-button[aria-label*="Play"]');
             if(playBtn && playBtn.offsetParent!==null) playBtn.click();
-            v.play();
+            var pr=v.play();
+            if(pr && typeof pr.catch==='function'){
+              pr.catch(function(){
+                if(!window.__stUserMuted && !window.__stAutoMuteTried){
+                  window.__stAutoMuteTried=true;
+                  v.muted=true;
+                  v.play().catch(function(){});
+                  setTimeout(function(){
+                    if(!window.__stUserMuted) v.muted=false;
+                  }, 400);
+                }
+              });
+            }
           }catch(e){}
         }
-        if(!window.__stFirstFrameSent && !v.paused && v.readyState>=2 && v.videoWidth>0 && v.currentTime>0.05){
+        if(!window.__stFirstFrameSent && !v.paused && v.readyState>=2 && (v.videoWidth>0 || v.currentTime>0.05)){
           window.__stFirstFrameSent=true;
           if(window.AndroidBridge) AndroidBridge.onFirstFrameRendered();
         }
