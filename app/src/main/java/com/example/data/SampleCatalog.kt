@@ -28,11 +28,11 @@ object SampleCatalog {
   val userChannel =
     Channel(
       id = "ch_you",
-      name = "Aarav Studio",
-      handle = "@aaravstudio",
+      name = "YouTube Premium",
+      handle = "@youtubepremium",
       subscriberCountText = "1.42K subscribers",
       avatarColorHex = 0xFFFF0033,
-      avatarInitials = "AS",
+      avatarInitials = "YP",
       isVerified = true,
       description = "Your personal channel on StreamTube. Share videos, Shorts, and creative moments.",
     )

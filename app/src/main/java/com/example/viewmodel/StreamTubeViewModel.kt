@@ -204,6 +204,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
   private var watchDetailsJob: Job? = null
   private var channelLoadJob: Job? = null
   private val recentlyPlayedIds = mutableListOf<String>()
+  private val playBackStack = mutableListOf<String>()
 
   init {
     seedDefaultSubscriptionsIfNeeded()
@@ -212,11 +213,14 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     playerManager.onVideoEndedCallback = {
       val state = uiState.value
       if (state.autoplayEnabled && state.playerDisplayMode != PlayerDisplayMode.HIDDEN) {
-        val next =
-          state.upNextVideos.firstOrNull { !recentlyPlayedIds.contains(it.video.id) }
-            ?: state.upNextVideos.firstOrNull()
-        next?.let { openVideo(it.video.id) }
+        playNextVideo()
       }
+    }
+    playerManager.onNextCallback = {
+      playNextVideo()
+    }
+    playerManager.onPreviousCallback = {
+      playPreviousVideo()
     }
   }
 
@@ -419,6 +423,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
 
       val combinedAllMap = linkedMapOf<String, VideoUiState>()
       (homeVideoUi + shortsUi + searchUi + relatedUi + channelFeedUi +
+          remote.patchedVideos.values.map(::toUiState) +
           mappedCachedVideos.map(::toUiState) + SampleCatalog.videos.map(::toUiState))
         .forEach { item -> combinedAllMap.putIfAbsent(item.video.id, item) }
       val allVideoUi = combinedAllMap.values.toList()
@@ -507,7 +512,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       )
     }.stateIn(
       scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5000),
+      started = SharingStarted.Eagerly,
       initialValue = StreamTubeUiState(),
     )
 
@@ -885,7 +890,36 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     navState.update { it.copy(playlist = null) }
   }
 
-  fun openVideo(videoId: String) {
+  fun playNextVideo() {
+    val state = uiState.value
+    val next =
+      state.upNextVideos.firstOrNull { !recentlyPlayedIds.contains(it.video.id) }
+        ?: state.upNextVideos.firstOrNull()
+    if (next != null) {
+      openVideo(next.video.id, preserveDisplayMode = true)
+    }
+  }
+
+  fun playPreviousVideo() {
+    if (playBackStack.size >= 2) {
+      playBackStack.removeAt(playBackStack.lastIndex)
+      val prevId = playBackStack.last()
+      if (uiState.value.allVideos.any { it.video.id == prevId }) {
+        openVideo(prevId, preserveDisplayMode = true, pushHistory = false)
+        return
+      }
+    }
+    playerManager.seekTo(0L)
+    if (!playbackState.value.isPlaying) {
+      playerManager.togglePlayPause()
+    }
+  }
+
+  fun openVideo(
+    videoId: String,
+    preserveDisplayMode: Boolean = false,
+    pushHistory: Boolean = true,
+  ) {
     val target = uiState.value.allVideos.firstOrNull { it.video.id == videoId } ?: return
     if (target.video.isShort) {
       val shortIndex = uiState.value.shortsFeed.indexOfFirst { it.video.id == videoId }.coerceAtLeast(0)
@@ -901,16 +935,36 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
     if (recentlyPlayedIds.size > 25) {
       recentlyPlayedIds.removeAt(0)
     }
-    remoteState.update { it.copy(relatedVideos = emptyList()) }
-
-    playerUiState.update {
+    if (pushHistory && playBackStack.lastOrNull() != videoId) {
+      playBackStack.add(videoId)
+      if (playBackStack.size > 30) {
+        playBackStack.removeAt(0)
+      }
+    }
+    remoteState.update {
       it.copy(
-        activeVideoId = videoId,
-        displayMode = PlayerDisplayMode.EXPANDED,
-        isFullscreen = false,
+        relatedVideos = emptyList(),
+        channels = it.channels + (target.channel.id to target.channel),
+        patchedVideos = it.patchedVideos + (target.video.id to target.video),
       )
     }
-    navState.update { it.copy(isSearchOpen = false) }
+
+    playerUiState.update { cur ->
+      val nextDisplayMode =
+        if (preserveDisplayMode && cur.displayMode != PlayerDisplayMode.HIDDEN) {
+          cur.displayMode
+        } else {
+          PlayerDisplayMode.EXPANDED
+        }
+      cur.copy(
+        activeVideoId = videoId,
+        displayMode = nextDisplayMode,
+        isFullscreen = if (nextDisplayMode == PlayerDisplayMode.MINI) false else cur.isFullscreen,
+      )
+    }
+    if (!preserveDisplayMode) {
+      navState.update { it.copy(isSearchOpen = false) }
+    }
 
     playerManager.playMedia(
       urlOrUri = target.video.videoUrl,
@@ -918,6 +972,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       title = target.video.title,
       artist = target.channel.name,
       artworkThumbRes = if (target.video.youtubeVideoId != null) null else target.video.fallbackThumbRes,
+      artworkUrl = target.video.thumbnailUrl,
       loop = false,
     )
     cacheVideoAndChannel(target)
@@ -944,6 +999,7 @@ class StreamTubeViewModel(application: Application) : AndroidViewModel(applicati
       title = target.video.title,
       artist = target.channel.name,
       artworkThumbRes = if (target.video.youtubeVideoId != null) null else target.video.fallbackThumbRes,
+      artworkUrl = target.video.thumbnailUrl,
       loop = true,
     )
     cacheVideoAndChannel(target)

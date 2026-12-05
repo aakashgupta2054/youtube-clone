@@ -28,6 +28,7 @@ object SharedPlayerHolder {
   @Volatile var currentTitle: String = "StreamTube"
   @Volatile var currentArtist: String = "StreamTube"
   @Volatile var currentArtworkRes: Int? = null
+  @Volatile var currentArtworkUrl: String? = null
   @Volatile var currentArtworkBitmap: Bitmap? = null
 
   // Bridge for WebView-backed YouTube playback
@@ -39,6 +40,8 @@ object SharedPlayerHolder {
   @Volatile var onExternalSeekBy: ((Long) -> Unit)? = null
   @Volatile var onExternalSeekTo: ((Long) -> Unit)? = null
   @Volatile var onExternalStop: (() -> Unit)? = null
+  @Volatile var onExternalNext: (() -> Unit)? = null
+  @Volatile var onExternalPrevious: (() -> Unit)? = null
 
   fun getOrCreatePlayer(context: Context): ExoPlayer {
     return playerInstance
@@ -144,6 +147,14 @@ class PlaybackService : Service() {
               updateSessionAndNotification()
             }
 
+            override fun onSkipToNext() {
+              SharedPlayerHolder.onExternalNext?.invoke()
+            }
+
+            override fun onSkipToPrevious() {
+              SharedPlayerHolder.onExternalPrevious?.invoke()
+            }
+
             override fun onStop() {
               if (SharedPlayerHolder.isExternalWebPlayback) {
                 SharedPlayerHolder.onExternalStop?.invoke()
@@ -159,6 +170,8 @@ class PlaybackService : Service() {
       }
   }
 
+  private var lastLoadedArtworkUrl: String? = null
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val player = exoPlayer
     when (intent?.action) {
@@ -168,6 +181,12 @@ class PlaybackService : Service() {
         } else if (player != null) {
           if (player.isPlaying) player.pause() else player.play()
         }
+      }
+      ACTION_PREVIOUS -> {
+        SharedPlayerHolder.onExternalPrevious?.invoke()
+      }
+      ACTION_NEXT -> {
+        SharedPlayerHolder.onExternalNext?.invoke()
       }
       ACTION_REWIND -> {
         if (SharedPlayerHolder.isExternalWebPlayback) {
@@ -191,6 +210,7 @@ class PlaybackService : Service() {
       }
     }
 
+    maybeFetchArtworkAsync()
     updateSessionAndNotification(forceForeground = intent?.action == ACTION_START)
     return START_STICKY
   }
@@ -242,6 +262,8 @@ class PlaybackService : Service() {
           PlatformPlaybackState.ACTION_PLAY or
             PlatformPlaybackState.ACTION_PAUSE or
             PlatformPlaybackState.ACTION_PLAY_PAUSE or
+            PlatformPlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlatformPlaybackState.ACTION_SKIP_TO_NEXT or
             PlatformPlaybackState.ACTION_SEEK_TO or
             PlatformPlaybackState.ACTION_FAST_FORWARD or
             PlatformPlaybackState.ACTION_REWIND or
@@ -303,9 +325,9 @@ class PlaybackService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val rewindPending = serviceActionPendingIntent(ACTION_REWIND, 1)
+    val previousPending = serviceActionPendingIntent(ACTION_PREVIOUS, 1)
     val togglePending = serviceActionPendingIntent(ACTION_TOGGLE_PLAY, 2)
-    val forwardPending = serviceActionPendingIntent(ACTION_FORWARD, 3)
+    val nextPending = serviceActionPendingIntent(ACTION_NEXT, 3)
 
     val playPauseIcon =
       if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -328,11 +350,12 @@ class PlaybackService : Service() {
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setOngoing(isPlaying)
       .addAction(
-        Notification.Action.Builder(android.R.drawable.ic_media_rew, "Rewind", rewindPending).build()
+        Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", previousPending)
+          .build()
       )
       .addAction(Notification.Action.Builder(playPauseIcon, playPauseLabel, togglePending).build())
       .addAction(
-        Notification.Action.Builder(android.R.drawable.ic_media_ff, "Forward", forwardPending)
+        Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", nextPending)
           .build()
       )
       .setStyle(
@@ -341,6 +364,34 @@ class PlaybackService : Service() {
           .setShowActionsInCompactView(0, 1, 2)
       )
       .build()
+  }
+
+  private fun maybeFetchArtworkAsync() {
+    val rawUrl = SharedPlayerHolder.currentArtworkUrl
+    val targetUrl = rawUrl?.let { if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it }
+    if (targetUrl.isNullOrBlank()) {
+      SharedPlayerHolder.currentArtworkBitmap = null
+      lastLoadedArtworkUrl = null
+      return
+    }
+    if (targetUrl == lastLoadedArtworkUrl && SharedPlayerHolder.currentArtworkBitmap != null) return
+    lastLoadedArtworkUrl = targetUrl
+    SharedPlayerHolder.currentArtworkBitmap = null
+    Thread {
+      val bmp =
+        runCatching {
+          val conn = java.net.URL(targetUrl).openConnection() as java.net.HttpURLConnection
+          conn.connectTimeout = 4000
+          conn.readTimeout = 4000
+          conn.inputStream.use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+      if (bmp != null && (SharedPlayerHolder.currentArtworkUrl == rawUrl || SharedPlayerHolder.currentArtworkUrl == targetUrl)) {
+        SharedPlayerHolder.currentArtworkBitmap = bmp
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+          updateSessionAndNotification(forceForeground = false)
+        }
+      }
+    }.start()
   }
 
   private fun serviceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -384,6 +435,8 @@ class PlaybackService : Service() {
     const val ACTION_START = "com.example.action.PLAYBACK_START"
     const val ACTION_SYNC = "com.example.action.PLAYBACK_SYNC"
     const val ACTION_TOGGLE_PLAY = "com.example.action.PLAYBACK_TOGGLE"
+    const val ACTION_PREVIOUS = "com.example.action.PLAYBACK_PREVIOUS"
+    const val ACTION_NEXT = "com.example.action.PLAYBACK_NEXT"
     const val ACTION_REWIND = "com.example.action.PLAYBACK_REWIND"
     const val ACTION_FORWARD = "com.example.action.PLAYBACK_FORWARD"
     const val ACTION_STOP = "com.example.action.PLAYBACK_STOP"

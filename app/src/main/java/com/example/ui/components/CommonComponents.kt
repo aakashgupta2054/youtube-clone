@@ -798,7 +798,7 @@ fun StreamTubeBottomNav(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = "A",
+            text = "Y",
             color = Color.White,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -934,7 +934,7 @@ fun StreamTubeNavigationRail(
             contentAlignment = Alignment.Center,
           ) {
             Text(
-              text = "A",
+              text = "Y",
               color = Color.White,
               fontSize = 11.sp,
               fontWeight = FontWeight.Bold,

@@ -151,6 +151,8 @@ fun ExpandedWatchPlayerScreen(
   onChannelClick: (String) -> Unit,
   onUpNextClick: (VideoUiState) -> Unit,
   onMoreClick: (VideoUiState) -> Unit,
+  onRetryPlayback: () -> Unit = {},
+  onSignInToPlay: () -> Unit = {},
 ) {
   BackHandler {
     if (isFullscreen) onToggleFullscreen() else onMinimize()
@@ -241,10 +243,77 @@ fun ExpandedWatchPlayerScreen(
             modifier = Modifier.fillMaxSize().background(Color.Black),
           )
           Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)),
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .background(
+                  Color.Black.copy(
+                    alpha = if (playbackState.errorMessage != null) 0.68f else 0.22f
+                  )
+                ),
             contentAlignment = Alignment.Center,
           ) {
-            if (playbackState.isBuffering) {
+            if (playbackState.errorMessage != null) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 20.dp),
+              ) {
+                Text(
+                  text = playbackState.errorMessage,
+                  color = Color.White,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Surface(
+                    onClick = onRetryPlayback,
+                    color = StreamRed,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.testTag("player_retry_button"),
+                  ) {
+                    Text(
+                      text = "Retry",
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelLarge,
+                      modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                  }
+                  if (video.youtubeVideoId != null) {
+                    Surface(
+                      onClick = onSignInToPlay,
+                      color = Color.White.copy(alpha = 0.22f),
+                      shape = RoundedCornerShape(20.dp),
+                      modifier = Modifier.testTag("player_signin_button"),
+                    ) {
+                      Text(
+                        text = "Sign in",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                      )
+                    }
+                  }
+                  Surface(
+                    onClick = onNextVideo,
+                    color = Color.White.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.testTag("player_error_next_button"),
+                  ) {
+                    Text(
+                      text = "Next",
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelLarge,
+                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                  }
+                }
+              }
+            } else if (playbackState.isBuffering) {
               CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 2.5.dp,
@@ -384,6 +453,7 @@ fun ExpandedWatchPlayerScreen(
       androidx.compose.animation.AnimatedVisibility(
         visible =
           !isMobileWebMode &&
+            playbackState.errorMessage == null &&
             (showControls || playbackState.isBuffering || !playbackState.isPlaying),
         enter = fadeIn(),
         exit = fadeOut(),

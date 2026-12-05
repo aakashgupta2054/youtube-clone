@@ -110,21 +110,16 @@ class YouTubeInnerTubeClient {
   private val iosUserAgent =
     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
-  private val androidTestUserAgent =
-    "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip"
+  private val androidUserAgent =
+    "com.google.android.youtube/20.10.38 (Linux; U; Android 15; Pixel 9) gzip"
 
   private val fallbackInvidiousInstances =
     listOf(
-      "https://inv.nadeko.net",
       "https://invidious.nerdvpn.de",
-      "https://yewtu.be",
-      "https://invidious.privacyredirect.com",
     )
 
   private val fallbackPipedInstances =
     listOf(
-      "https://pipedapi.kavin.rocks",
-      "https://pipedapi.adminforge.de",
       "https://api.piped.private.coffee",
     )
 
@@ -490,6 +485,39 @@ class YouTubeInnerTubeClient {
         }
       }
 
+      // InnerTube /next fallback if watch HTML didn't yield related Up Next videos
+      if (relatedVideos.size < 4) {
+        val key = cachedInnertubeKey ?: ensureInnertubeKey()
+        if (key != null) {
+          val gl = Locale.getDefault().country.ifBlank { "IN" }
+          val nextPayload =
+            JSONObject()
+              .put(
+                "context",
+                JSONObject()
+                  .put(
+                    "client",
+                    JSONObject()
+                      .put("clientName", "WEB")
+                      .put("clientVersion", "2.20250115.01.00")
+                      .put("hl", "en")
+                      .put("gl", gl)
+                      .apply { cachedVisitorData?.let { put("visitorData", it) } },
+                  ),
+              )
+              .put("videoId", youtubeVideoId)
+          postJson("https://www.youtube.com/youtubei/v1/next?key=$key", nextPayload)?.let { nextRoot ->
+            val parsed = parseVideosFromJson(nextRoot, defaultCategory = "Up Next", forceShorts = false)
+            parsed.channels.forEach { relatedChannels.putIfAbsent(it.id, it) }
+            parsed.videos
+              .filter { it.youtubeVideoId != youtubeVideoId && !it.isShort }
+              .forEach { relatedVideos.putIfAbsent(it.id, it) }
+            if (subscriberCountText == null) subscriberCountText = findSubscriberCountText(nextRoot)
+            if (likesEstimate == null) likesEstimate = findLikeCount(nextRoot)
+          }
+        }
+      }
+
       YouTubeWatchDetails(
         videoId = youtubeVideoId,
         fullDescription = fullDescription,
@@ -505,12 +533,12 @@ class YouTubeInnerTubeClient {
 
   suspend fun resolvePlayableStream(videoId: String): ResolvedStream? =
     withContext(Dispatchers.IO) {
-      withTimeoutOrNull(4_500L) {
-        // 1. Fast InnerTube mobile clients prioritized by reliability without PO-Token (ANDROID_VR first)
-        resolveViaInnertubeFast(videoId)?.let { return@withTimeoutOrNull it }
-
-        // 2. Fast parallel Piped & Invidious fallback
-        resolveViaMirrorsParallel(videoId)
+      withTimeoutOrNull(3_400L) {
+        coroutineScope {
+          val innertubeTask = async { resolveViaInnertubeFast(videoId) }
+          val mirrorsTask = async { withTimeoutOrNull(2_400L) { resolveViaMirrorsParallel(videoId) } }
+          innertubeTask.await() ?: mirrorsTask.await()
+        }
       }
     }
 
@@ -526,7 +554,7 @@ class YouTubeInnerTubeClient {
   private suspend fun resolveViaInnertubeFast(videoId: String): ResolvedStream? =
     coroutineScope {
       val key = cachedInnertubeKey ?: ensureInnertubeKey() ?: return@coroutineScope null
-      val primarySpecs =
+      val specs =
         listOf(
           InnertubeClientSpec(
             clientName = "ANDROID_VR",
@@ -542,14 +570,16 @@ class YouTubeInnerTubeClient {
             },
           ),
           InnertubeClientSpec(
-            clientName = "ANDROID_TESTSUITE",
-            clientVersion = "1.9",
-            clientIdHeader = "30",
-            userAgent = androidTestUserAgent,
+            clientName = "ANDROID",
+            clientVersion = "20.10.38",
+            clientIdHeader = "3",
+            userAgent = androidUserAgent,
             extraFields = {
+              put("deviceMake", "Google")
+              put("deviceModel", "Pixel 9")
               put("osName", "Android")
-              put("osVersion", "11")
-              put("androidSdkVersion", 30)
+              put("osVersion", "15")
+              put("androidSdkVersion", 35)
             },
           ),
           InnertubeClientSpec(
@@ -567,24 +597,13 @@ class YouTubeInnerTubeClient {
         )
 
       val results =
-        primarySpecs.map { spec ->
+        specs.map { spec ->
           async {
             val candidate = queryInnertubeClient(videoId, key, spec) ?: return@async null
             if (verifyStreamPlayable(candidate)) candidate else null
           }
         }.awaitAll()
-      results.firstOrNull { it != null }?.let { return@coroutineScope it }
-
-      val tvSpec =
-        InnertubeClientSpec(
-          clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-          clientVersion = "2.0",
-          clientIdHeader = "85",
-          userAgent = desktopUserAgent,
-          isBrowserClient = true,
-          extraFields = {},
-        )
-      queryInnertubeClient(videoId, key, tvSpec)?.takeIf { verifyStreamPlayable(it) }
+      results.firstOrNull { it != null }
     }
 
   private fun queryInnertubeClient(
@@ -600,7 +619,9 @@ class YouTubeInnerTubeClient {
         .put("hl", "en")
         .put("gl", gl)
         .apply {
-          cachedVisitorData?.let { put("visitorData", it) }
+          if (spec.isBrowserClient) {
+            cachedVisitorData?.let { put("visitorData", it) }
+          }
           spec.extraFields(this)
         }
 
@@ -668,7 +689,8 @@ class YouTubeInnerTubeClient {
       }
     }
 
-    // 2. Adaptive MP4 video (up to 720p/1080p) + M4A audio via ExoPlayer MergingMediaSource
+    // 2. Adaptive H.264 (avc1) video (up to 720p) + M4A audio via ExoPlayer MergingMediaSource
+    // Restrict to avc1 (H.264) because AV1 (av01) causes audio-only black screens on many Android phones
     val adaptive = streamingData.optJSONArray("adaptiveFormats")
     if (adaptive != null) {
       var bestVideoUrl: String? = null
@@ -681,7 +703,7 @@ class YouTubeInnerTubeClient {
         val url = f.optString("url")
         if (!url.startsWith("https://")) continue
         val mime = f.optString("mimeType")
-        if (mime.startsWith("video/mp4")) {
+        if (mime.startsWith("video/mp4") && mime.contains("avc1", ignoreCase = true)) {
           val h = f.optInt("height", 0)
           if (h in 1..720 && h > bestHeight) {
             bestHeight = h
@@ -735,15 +757,22 @@ class YouTubeInnerTubeClient {
           mobileApiClient.newCall(segReq).execute().use { segResp -> segResp.isSuccessful }
         }
       } else {
-        val req =
+        val vReq =
           Request.Builder()
             .url(stream.videoUrl)
             .header("User-Agent", ua)
             .header("Range", "bytes=0-1023")
             .build()
-        mobileApiClient.newCall(req).execute().use { resp ->
-          resp.code in 200..299
-        }
+        val vOk = mobileApiClient.newCall(vReq).execute().use { it.code in 200..299 }
+        if (!vOk) return@runCatching false
+        val aUrl = stream.audioUrl ?: return@runCatching true
+        val aReq =
+          Request.Builder()
+            .url(aUrl)
+            .header("User-Agent", ua)
+            .header("Range", "bytes=0-1023")
+            .build()
+        mobileApiClient.newCall(aReq).execute().use { it.code in 200..299 }
       }
     }.getOrDefault(false)
   }
@@ -756,14 +785,7 @@ class YouTubeInnerTubeClient {
             resolveSinglePiped(base, videoId)?.takeIf { verifyStreamPlayable(it) }
           }
         }
-      val invTasks =
-        fallbackInvidiousInstances.take(3).map { base ->
-          async {
-            resolveSingleInvidious(base, videoId)?.takeIf { verifyStreamPlayable(it) }
-          }
-        }
-      val all = (pipedTasks + invTasks).awaitAll()
-      all.firstOrNull { it != null }
+      pipedTasks.awaitAll().firstOrNull { it != null }
     }
 
   private fun resolveSinglePiped(base: String, videoId: String): ResolvedStream? {

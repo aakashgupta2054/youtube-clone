@@ -73,6 +73,7 @@ import com.example.ui.components.StreamTubeNavigationRail
 import com.example.ui.components.StreamTubeTopBar
 import com.example.ui.components.ThemePickerSheet
 import com.example.ui.components.VideoOptionsBottomSheet
+import com.example.ui.components.YouTubeSignInDialog
 import com.example.ui.components.YouTubeWebPlayer
 import com.example.ui.screens.ChannelDetailScreen
 import com.example.ui.screens.ExpandedWatchPlayerScreen
@@ -274,6 +275,7 @@ fun StreamTubeApp(
   var showPlaybackSettingsSheet by remember { mutableStateOf(false) }
   var showAllChannelsSheet by remember { mutableStateOf(false) }
   var showThemeSheet by remember { mutableStateOf(false) }
+  var showYouTubeSignInDialog by remember { mutableStateOf(false) }
   var moreOptionsVideo by remember { mutableStateOf<VideoUiState?>(null) }
 
   LaunchedEffect(uiState.snackbarMessage) {
@@ -530,9 +532,7 @@ fun StreamTubeApp(
           onTogglePlayPause = viewModel.playerManager::togglePlayPause,
           onSeekTo = viewModel.playerManager::seekTo,
           onSeekBy = viewModel.playerManager::seekBy,
-          onNextVideo = {
-            uiState.upNextVideos.firstOrNull()?.let { viewModel.openVideo(it.video.id) }
-          },
+          onNextVideo = { viewModel.playNextVideo() },
           onToggleCaptions = viewModel::toggleCaptions,
           onToggleAutoplay = viewModel::setAutoplay,
           onOpenSettings = { showPlaybackSettingsSheet = true },
@@ -549,6 +549,8 @@ fun StreamTubeApp(
           onChannelClick = viewModel::openChannel,
           onUpNextClick = { viewModel.openVideo(it.video.id) },
           onMoreClick = { moreOptionsVideo = it },
+          onRetryPlayback = { viewModel.openVideo(active.video.id, preserveDisplayMode = true, pushHistory = false) },
+          onSignInToPlay = { showYouTubeSignInDialog = true },
         )
       }
     }
@@ -658,6 +660,19 @@ fun StreamTubeApp(
         currentOverride = uiState.themeOverride,
         onDismiss = { showThemeSheet = false },
         onSelectTheme = viewModel::setThemeOverride,
+      )
+    }
+
+    if (showYouTubeSignInDialog) {
+      YouTubeSignInDialog(
+        videoId = uiState.activeVideo?.video?.youtubeVideoId,
+        onDismiss = { showYouTubeSignInDialog = false },
+        onSignedIn = {
+          showYouTubeSignInDialog = false
+          uiState.activeVideoId?.let { activeId ->
+            viewModel.openVideo(activeId, preserveDisplayMode = true, pushHistory = false)
+          }
+        },
       )
     }
   }
